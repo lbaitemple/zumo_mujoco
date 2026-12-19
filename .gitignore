@@ -14,3 +14,10 @@ artifacts/
 *.pt
 *.npz
 !policies/seed.npz
+web/node_modules/
+web/.smoke-worker.mjs
+!web/src/seed.npz
+!docs/lab/assets/seed-*.npz
+zumo_checkpoint*.json
+zumo_policy_export*.zip
+browser_test*.csv
