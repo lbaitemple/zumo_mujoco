@@ -50,7 +50,7 @@ All configurable fields are positive/nonnegative magnitudes; penalty fields are 
 | turn_penalty | 0.008 | Penalty on motor differential |
 | stall_penalty | 0 | Additional penalty for forward contact with opponent radial progress < 1 mm per control step |
 
-Terminal win/loss rewards are independent of shaping. A timeout includes the final shaped step minus draw_penalty. Win/loss/draw definitions, robot geometry, motor model, boundary safety shield, arena size, and episode duration are unchanged. The evaluator selects a winner from physical match outcomes, not accumulated reward. These knobs cannot relabel a draw as a win.
+Terminal win/loss rewards are independent of shaping. A timeout includes the final shaped step minus draw_penalty. Win/loss/draw definitions, robot geometry, motor model, boundary safety shield, and arena size are unchanged by reward edits. This release sets the match limit to 150 simulated seconds. The evaluator selects a winner from physical match outcomes, not accumulated reward. These knobs cannot relabel a draw as a win.
 
 ## Continue from the previous training run
 

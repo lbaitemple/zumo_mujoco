@@ -193,7 +193,7 @@ firmware or quantization.
 - Critic: 24 → 64 → 64 → 1 for 10 inputs. Includes privileged two-robot
   pose/velocity state, not required during deployment.
 - Default control tick 0.10 s, MuJoCo integrator tick 0.005 s, match time limit
-  200 ticks (20 simulated seconds). Observation/actuation randomization
+  1,500 ticks (150 simulated seconds). Observation/actuation randomization
   includes motor gains, traction, sensor noise and occasional one-tick delay.
   Floor shield overrides positive mean motion on white boundary, BUT cannot
   guarantee safety. Motor model approximates differential-track traction.

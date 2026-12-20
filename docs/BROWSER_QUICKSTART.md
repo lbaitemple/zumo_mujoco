@@ -147,3 +147,98 @@ python3 -m http.server 8000 --directory docs
 ```
 
 Open http://localhost:8000. Do not open the HTML via file://.
+
+## F. Match duration and per-step reward graphs
+
+The maximum duration is **2 minutes 30 seconds (150 simulated seconds)**.
+At the unchanged 100 ms policy interval, a full match is 1,500 control steps.
+Ring-outs terminate early. No winner at the time limit is a draw. Training,
+validation, independent testing and the optional Python simulator use this
+limit. Playback 1× targets real time; training and testing run as fast as the
+computer permits. The elapsed timer represents simulated time, not wall time.
+
+The Browser Training page has a **Reward curves** shortcut. The reward monitor
+records every control step for the displayed match (training arena 1,
+validation or independent test). It shows instantaneous reward, cumulative
+undiscounted return, and selectable individual reward terms or all terms.
+Select current or last completed match; select elapsed time, full 150 s, or
+last 10 s. Click a chart or move Inspect step to read actual numerical
+components. Follow latest returns to live values. Download step rewards CSV
+exports every recorded step in the selected match, including the terminal
+reward and clipping adjustment. Reward coefficients themselves are *not*
+the per-step signed contributions. The clipping adjustment is the difference
+between the raw shaped sum and its clipped value; thus the displayed signed
+components sum to the actual PPO reward. The time penalty still applies on
+each step; a longer match can accrue a larger penalty.
+
+**Previous weights:** NPZ remains compatible. The older 20-second win rates
+must not be compared directly with 150-second evaluation. Loading a legacy
+browser JSON imports its actor but resets the critic, counters and best
+validation selection. Native full resume requires a 150-second checkpoint;
+use --init with a previous NPZ actor otherwise. New browser checkpoints and
+evaluation exports identify the match duration.
+
+## G. Dashboard v3: see reward and the 90% target immediately
+
+Browser training now opens with **Live reward graph** and **Winning-rate
+progress** side by side, above the arena and training settings. Look for the
+small **Dashboard v3** build label beside the Browser training heading.
+
+- **Play match** draws the deterministic current actor's actual instantaneous
+  reward. **Train / continue** runs validation, then PPO; the reward graph
+  continues drawing every recorded step of the displayed arena/match. The
+  full signed-term and cumulative curves remain accessible via **All reward
+  components**. Values are actual simulator signals, not reward coefficients.
+- Set **Target = 90%**, and configure **Validation matches** under Training
+  settings (20 initially; more for research). Click **Validate now** to measure
+  the current actor without training, or **Train / continue** to validate
+  before training and at the specified validation intervals. The partial
+  validation W/L/D counts and provisional win rate update after every match.
+- On the right graph, cyan shows completed validation win rate, green
+  shows best completed validation so far, orange dashed shows the desired
+  target. The three cards report latest, best, and gap in percentage points.
+  Before any completed validation the cards show —; no fabricated learning
+  curve is plotted. The required win count rounds upward: 18/20, 90/100 or
+  450/500 at a 90% target. Draws are included in the denominator.
+- If **Stop training when completed validation reaches the target** is checked,
+  reaching 90% on a completed validation stops training. If the budget is
+  exhausted first, resume training or tune rewards. Validation settings
+  changes (opponent, reward, number of matches) require revalidation;
+  stale validation curves are hidden until measured under the new setting.
+- Run an independent test with an unused seed and preferably 500 matches.
+  Choose the best actor in Test settings. The dashboard labels the last test
+  separately as TARGET MET, TARGET NOT MET or PARTIAL. A fixed validation
+  result is not proof of independent success. A test report is for its
+  evaluated snapshot, not any later update.
+- **Save curve CSV** saves completed validation rate, best rate and counts
+  versus transitions. **Download step rewards CSV** in Reward Monitor saves
+  the selected per-step trace.
+
+### If you do not see the graphs on GitHub Pages
+
+You may still be viewing a previously deployed build. Extract the latest
+archive, then in your actual GitHub local checkout (replace the shown directory
+with your own):
+
+```bash
+cd ~/Downloads/zumo-training-lab-repo
+cp -R ~/Downloads/Zumo_Browser_Training_Lab/docs/. docs/
+git add docs
+git add -f docs/lab/assets/seed-*.npz
+git commit -m "Show live reward and validation target dashboard"
+git push
+```
+
+Wait for the Pages deployment to finish. Open your published lab URL and
+hard-refresh (Chrome on Mac: Command+Shift+R). Look for **Dashboard v3** and
+both charts above the simulator. The website works without npm or local
+Python because all compiled assets are already in docs/lab/. Copy web/
+source as well if you want to modify/rebuild it later. Copying docs/index.html
+replaces the repo's Pages landing page; review changes if using a shared site.
+
+A real bundled-actor browser example is included in
+`docs/examples/bundled_actor_browser_test.csv`: fixed validation reached
+18/20 = 90%, but a separate 100-match test at seed 590000 reached 89/100 =
+89%. The status correctly distinguishes these results. No retraining was
+performed in that baseline example, and the finished policy should be
+tested on fresh seeds.

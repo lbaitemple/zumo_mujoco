@@ -2,7 +2,8 @@ import loadMujoco from '@mujoco/mujoco';
 import wasmURL from '@mujoco/mujoco/mujoco.wasm?url';
 import xml from './sumo.xml?raw';
 const TAU=2*Math.PI, R=.50, EDGE=.445, MAX=.30, HALF=.0425;
-export const HORIZON=200;
+import {HORIZON} from "./match.js";
+export {CONTROL_DT,MATCH_SECONDS,HORIZON} from "./match.js";
 export const clip=(x,l,h)=>Math.max(l,Math.min(h,x));
 export class RNG{
   constructor(seed){this.state=(Number(seed)>>>0)||12345}
@@ -33,7 +34,7 @@ export function opponent(mode,o,rng,actorFn){
 export function rewardTerms(old,p,a,contact,w,i){
  const j=1-i, facing=(x)=>Math.cos(Math.atan2(x[j][1]-x[i][1],x[j][0]-x[i][0])-x[i][2]);
  const f=facing(old), progress=radius(p[j])-radius(old[j]), pushing=contact&&mean(a[i])>.15&&f>.3;
- const terms={time:-w.time_penalty,heading:w.heading*(facing(p)-f),approach:w.approach*(dist(old)-dist(p))*Math.max(.15,(f+1)*.5),push:pushing?w.push*progress:0,contact:pushing?w.contact_bonus:0,stalemate:pushing&&progress<.001?-w.stall_penalty:0,boundary:-w.boundary_progress*(Math.max(0,radius(p[i])-.30)-Math.max(0,radius(old[i])-.30))-(radius(p[i])>.40?w.edge_penalty:0),turn:-w.turn_penalty*Math.abs(a[i][0]-a[i][1]),terminal:0};
+ const terms={time:-w.time_penalty,heading:w.heading*(facing(p)-f),approach:w.approach*(dist(old)-dist(p))*Math.max(.15,(f+1)*.5),push:pushing?w.push*progress:0,contact:pushing?w.contact_bonus:0,stalemate:pushing&&progress<.001?-w.stall_penalty:0,boundary:-w.boundary_progress*(Math.max(0,radius(p[i])-.30)-Math.max(0,radius(old[i])-.30)),edge:-(radius(p[i])>.40?w.edge_penalty:0),turn:-w.turn_penalty*Math.abs(a[i][0]-a[i][1]),terminal:0,clip_adjustment:0};
  return terms;
 }
 export class Arena{
@@ -90,7 +91,7 @@ export class Arena{
   this.m.mj_forward(this.model,this.d);const p=this.poses();this.t++;this.done=exits.some(Boolean)||this.t>=HORIZON;
   let winner=exits[0]!==exits[1]?(exits[0]?1:0):null;
   const terms=[0,1].map(i=>rewardTerms(old,p,applied,contact,w,i));
-  let rewards=terms.map(t=>clip(Object.values(t).reduce((a,b)=>a+b,0),-1,1));
+  let rewards=terms.map(t=>{const raw=Object.values(t).reduce((a,b)=>a+b,0),reward=clip(raw,-1,1);t.clip_adjustment=reward-raw;return reward});
   if(exits.some(Boolean)){rewards=[0,1].map(i=>winner===null?-w.draw_penalty:winner===i?w.win_bonus:-w.loss_penalty);for(let i=0;i<2;i++){for(let k in terms[i])terms[i][k]=0;terms[i].terminal=rewards[i]}}
   else if(this.done){for(let i=0;i<2;i++){rewards[i]-=w.draw_penalty;terms[i].terminal=-w.draw_penalty}}
   const obs=this.observe();return {obs,rewards,terms,done:this.done,winner,contact,p,applied,t:this.t}
