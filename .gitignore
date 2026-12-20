@@ -21,3 +21,7 @@ web/.smoke-worker.mjs
 zumo_checkpoint*.json
 zumo_policy_export*.zip
 browser_test*.csv
+
+zumo_reward_trace*.csv
+
+zumo_validation_curve.csv

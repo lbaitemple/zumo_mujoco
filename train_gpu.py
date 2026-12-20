@@ -3,7 +3,7 @@ import argparse,csv,json,multiprocessing as mp,time,shutil
 from pathlib import Path
 import numpy as np
 from ppo import Actor,gae
-from environment import opponent_action
+from environment import opponent_action,MATCH_SECONDS,DT,HORIZON
 from sim_pool import SimPool
 from evaluate_parallel import evaluate_parallel
 from curriculum import STAGES,DEFAULT_STAGES,stage_at,pick,easy_reset
@@ -44,7 +44,8 @@ def main():
         # Only tensors and primitive metadata are needed; do not unpickle arbitrary objects.
         ck=torch.load(a.resume,map_location="cpu",weights_only=True)
         if ck.get("format")!="zumo-v2-1":p.error("not a V2 training checkpoint; use --init for NPZ actors")
-    config={}
+        if ck.get("match_seconds")!=MATCH_SECONDS or ck.get("control_dt")!=DT:p.error("checkpoint was trained for a different match duration; initialize from its .npz actor using --init and evaluate again")
+    config={"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON}
     for k,v in DEFAULTS.items():
         entered=getattr(a,k)
         saved=ck["config"].get(k,v) if ck else v
@@ -120,7 +121,7 @@ def main():
     print("Reward weights:",json.dumps(a.reward_weights,sort_keys=True),flush=True)
     print("Resume restores training state, starts new MuJoCo episodes." if ck else "Starting new PPO optimizer/critic.",flush=True)
     train_header=["update","steps","stage","wins","losses","draws","mean_match_return","policy_loss","value_loss","approx_kl","clip_fraction","steps_per_second"]
-    val_header=["update","steps","opponent","trials","wins","losses","draws","win_rate","mean_return","contact_rate"]
+    val_header=["update","steps","opponent","trials","wins","losses","draws","win_rate","mean_return","contact_rate","match_seconds","control_dt","max_steps"]
     def log_file(name,header):
         path=out/name;new=not path.exists() or path.stat().st_size==0
         f=path.open("a",newline="");writer=csv.DictWriter(f,fieldnames=header)
@@ -129,7 +130,7 @@ def main():
     tf,tw=log_file("training.csv",train_header)
     vf,vw=log_file("validation.csv",val_header)
     def snapshot(path):
-        d=dict(format="zumo-v2-1",config=config,steps=total,update=update,
+        d=dict(format="zumo-v2-1",match_seconds=MATCH_SECONDS,control_dt=DT,config=config,steps=total,update=update,
                actor=ag.actor.state_dict(),critic=ag.critic.state_dict(),
                actor_optimizer=ag.aopt.state_dict(),critic_optimizer=ag.copt.state_dict(),
                actor_npz=pack(ag.actor.numpy_actor()),pool=[pack(x) for x in pool],

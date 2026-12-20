@@ -1,7 +1,7 @@
 import json,unittest
 import numpy as np
 from reward_config import DEFAULT_REWARD,resolve_reward,select_reward
-from environment import Sumo,HORIZON
+from environment import Sumo,HORIZON,MATCH_SECONDS,DT
 from scripts.checkpoint_source import validate_metadata
 
 class TestControls(unittest.TestCase):
@@ -31,6 +31,18 @@ class TestControls(unittest.TestCase):
         _,r1,d1,i1=y.step(np.zeros((2,2)))
         self.assertTrue(d0 and d1 and i0["draw"] and i1["draw"])
         np.testing.assert_allclose(r1-r0,[-6,-6],atol=1e-6)
+
+    def test_full_150_second_idle_match(self):
+        self.assertEqual(MATCH_SECONDS,150)
+        self.assertEqual(HORIZON,1500)
+        self.assertAlmostEqual(DT*HORIZON,150)
+        env=Sumo(12,False,True)
+        for step in range(HORIZON):
+            _,r,done,info=env.step(np.zeros((2,2)))
+            self.assertEqual(done,step==HORIZON-1)
+        self.assertTrue(info["draw"])
+        self.assertIsNone(info["winner"])
+        self.assertAlmostEqual(float(r[0]),-DEFAULT_REWARD["time_penalty"]-DEFAULT_REWARD["draw_penalty"],places=5)
 
     def test_run_source(self):
         repo="owner/zumo_mujoco"

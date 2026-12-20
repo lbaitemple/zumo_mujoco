@@ -76,23 +76,25 @@ visible to everyone; do not commit private policies or training checkpoints.
 | Reward | Finish matches |
 | Desired win rate | 90% |
 | Neural optimizer | Auto (WebGPU → CPU) |
-| Transitions to add | 8,192 |
+| Transitions per block | 32,768 |
 | Arenas | 4 |
 | Rollout length | 64 |
 | PPO epochs | 3 |
 | Learning rate | 0.00015 |
-| Validation matches | 20 initially; use larger validation for research |
+| Validation matches per round | 500 (fixed) |
+| Required consecutive passes | 3 (fixed) |
+| Validate every N updates | 32 |
 
 Press **Train / continue**. GPU support depends on your browser and hardware;
 the status badge shows the selected optimizer backend. CPU physics uses
 MuJoCo WASM; GPU acceleration is optional. Keep the browser tab open and
-disable automatic sleep during a long training session. Increase the
-transition budget or repeat training if the validation target is not met.
+disable automatic sleep during a long training session. Training repeats PPO blocks automatically until the same frozen actor passes
+three consecutive 500-match rounds, or you pause.
 Pause before changing settings; editing rewards preserves actor weights
 but resets the critic and Adam. For a final independent test, choose the
 best validation actor, 500 matches and a previously unused seed, e.g. 590000.
 Click **Run independent test** and check the displayed W/L/D and win rate.
-Do not treat the fixed validation result as an independent result.
+Do not treat the validation result as an independent result.
 
 ## D. Download and load files again
 
@@ -102,13 +104,14 @@ After pausing or completing training, click **Save / export**.
 |---|---|
 | zumo_checkpoint.json | Save browser actor, critic, rewards, settings, counters and validation history. Import through the browser lab to continue. |
 | latest.npz | Most recent actor weights only. |
-| champion.npz | Best fixed-validation actor (not evidence of 90% wins). |
+| best.npz | Best single-round candidate before qualification. |
+| champion.npz | Exact actor qualified in three consecutive 500-match rounds. |
 | browser_test.csv | Evaluation report for the last test. |
 | zumo_policy_export.zip | Exact policy snapshot from the last **completed independent test**; report plus C++/Arduino inference files. |
 
 The browser downloads to your Downloads folder or another location you
 select. Check that the files exist before closing. A browser JSON is not a
-bitwise optimizer resume: optimizer moments and RNG state restart. For an
+bitwise optimizer resume: optimizer moments and RNG state restart. Qualification is rerun after import. For an
 exported tested ZIP, unzip, then load `tested_actor.npz` using the same
 Import previous policy button. The tested bundle retains its original test
 result even if you later train or import another policy; a failed target
@@ -178,36 +181,35 @@ validation selection. Native full resume requires a 150-second checkpoint;
 use --init with a previous NPZ actor otherwise. New browser checkpoints and
 evaluation exports identify the match duration.
 
-## G. Dashboard v3: see reward and the 90% target immediately
+## G. Dashboard v4: see reward and the 90% target immediately
 
 Browser training now opens with **Live reward graph** and **Winning-rate
 progress** side by side, above the arena and training settings. Look for the
-small **Dashboard v3** build label beside the Browser training heading.
+small **Dashboard v4** build label beside the Browser training heading.
 
 - **Play match** draws the deterministic current actor's actual instantaneous
   reward. **Train / continue** runs validation, then PPO; the reward graph
   continues drawing every recorded step of the displayed arena/match. The
   full signed-term and cumulative curves remain accessible via **All reward
   components**. Values are actual simulator signals, not reward coefficients.
-- Set **Target = 90%**, and configure **Validation matches** under Training
-  settings (20 initially; more for research). Click **Validate now** to measure
-  the current actor without training, or **Train / continue** to validate
-  before training and at the specified validation intervals. The partial
-  validation W/L/D counts and provisional win rate update after every match.
-- On the right graph, cyan shows completed validation win rate, green
-  shows best completed validation so far, orange dashed shows the desired
-  target. The three cards report latest, best, and gap in percentage points.
-  Before any completed validation the cards show —; no fabricated learning
-  curve is plotted. The required win count rounds upward: 18/20, 90/100 or
-  450/500 at a 90% target. Draws are included in the denominator.
-- If **Stop training when completed validation reaches the target** is checked,
-  reaching 90% on a completed validation stops training. If the budget is
-  exhausted first, resume training or tune rewards. Validation settings
-  changes (opponent, reward, number of matches) require revalidation;
-  stale validation curves are hidden until measured under the new setting.
+- Set **Target = 90%**. Validation is fixed at 500 completed matches per
+  round. Each round requires at least 450 wins; draws count as non-wins.
+  Click **Validate now** for a qualification attempt without PPO, or **Train /
+  continue** for automatic training after a failure.
+- The cyan graph shows measured validation rate per completed validation
+  round, green shows the best single-round rate, and the orange line shows
+  the target. The three round cards show the consecutive passes for the same
+  actor. Each pending round gets a new, non-overlapping 500-seed block.
+- All three passing rounds use identical actor weights. A failure resets the
+  streak to zero and training resumes automatically, even when one training
+  block ends. Pausing retains fully committed weights; a partial round never
+  counts. Reward, opponent or target changes require requalification.
+- Once all three rounds pass, training stops and the current actor can be
+  exported as champion.npz. Before qualification, the best single-round
+  actor can be exported as best.npz. Independent testing is still separate.
 - Run an independent test with an unused seed and preferably 500 matches.
   Choose the best actor in Test settings. The dashboard labels the last test
-  separately as TARGET MET, TARGET NOT MET or PARTIAL. A fixed validation
+  separately as TARGET MET, TARGET NOT MET or PARTIAL. A validation
   result is not proof of independent success. A test report is for its
   evaluated snapshot, not any later update.
 - **Save curve CSV** saves completed validation rate, best rate and counts
@@ -230,7 +232,7 @@ git push
 ```
 
 Wait for the Pages deployment to finish. Open your published lab URL and
-hard-refresh (Chrome on Mac: Command+Shift+R). Look for **Dashboard v3** and
+hard-refresh (Chrome on Mac: Command+Shift+R). Look for **Dashboard v4** and
 both charts above the simulator. The website works without npm or local
 Python because all compiled assets are already in docs/lab/. Copy web/
 source as well if you want to modify/rebuild it later. Copying docs/index.html

@@ -9,7 +9,8 @@ MODEL=Path(__file__).resolve().parent/"models"/"sumo.xml"
 RADIUS=.50
 EDGE=.445
 DT=.1
-HORIZON=200
+MATCH_SECONDS=150
+HORIZON=round(MATCH_SECONDS/DT)
 HALF_TRACK=.0425
 MAX_SPEED=.30
 # Robot frame x forward, y left.

@@ -3,7 +3,7 @@ import argparse,csv,json
 from pathlib import Path
 import numpy as np
 from ppo import Actor
-from environment import HORIZON,opponent_action
+from environment import HORIZON,MATCH_SECONDS,DT,opponent_action
 from sim_pool import SimPool
 from reward_config import resolve_reward,DEFAULT_REWARD
 
@@ -33,13 +33,13 @@ def evaluate_parallel(actor,mode,trials,seed,envs=16,workers=4,other=None,random
                 for i in np.flatnonzero(active&done):
                     outcome="draw" if winner[i]<0 else "win" if winner[i]==sides[i] else "loss"
                     results.append({"seed":int(seed+ids[i]),"side":int(sides[i]),"result":outcome,
-                                    "return":float(returns[i]),"contact":bool(contacts[i])})
+                                    "return":float(returns[i]),"contact":bool(contacts[i]),"steps":step+1,"sim_time_seconds":(step+1)*DT})
                 active&=~done
             if active.any():raise RuntimeError("match did not terminate at horizon")
     w=sum(r["result"]=="win" for r in results);l=sum(r["result"]=="loss" for r in results)
     return {"opponent":mode,"trials":trials,"wins":w,"losses":l,"draws":trials-w-l,
             "win_rate":w/trials,"mean_return":float(np.mean([r["return"] for r in results])),
-            "contact_rate":float(np.mean([r["contact"] for r in results]))},results
+            "contact_rate":float(np.mean([r["contact"] for r in results])),"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON},results
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

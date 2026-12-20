@@ -32,20 +32,21 @@ to run locally.
    Reward changes preserve the actor and initialize a new critic and Adam.
 5. Select CPU or Auto/WebGPU; choose transitions, arenas, PPO epochs and learning
    rate. Arenas are stepped sequentially in a background worker. The browser is the primary training workflow; native M3 training is optional for larger experiments.
-6. Press **Train / continue**. Fixed validation seeds start at 90000, and the
-   highest validation win rate selects the best snapshot. Changing reward,
-   opponent, or validation-trial count resets the best-validation selection.
-   Stop at target uses validation, not independent testing. Pausing retains
-   fully committed PPO updates; partial rollouts can be discarded.
+6. Press **Train / continue**. Each validation round runs exactly 500 matches
+   using a separate seed block. The same frozen actor must pass three
+   consecutive rounds at the selected target (450/500 each at 90%).
+   Failure resets the streak and resumes PPO. Training blocks automatically
+   repeat until qualification or manual Pause. Changing the reward, opponent,
+   or target resets qualification. Pausing retains committed PPO updates.
 7. Choose independent test settings, for example 500 matches, seed 490000.
    Run the test. Report wins, losses, draws, contact and Wilson 95% interval.
    For repeated experiments use a fresh, unseen final-test seed (e.g. 590000).
    A 90% empirical win rate is not a guarantee of 90% real-world success.
-8. Download latest.npz or champion.npz (best validation actor; name is not a
-   certification). Use the independent test of that exact actor. Download
+8. Download latest.npz, best.npz (best single-round candidate), or
+   champion.npz (three-round qualified actor). Use the independent test of that exact actor. Download
    Browser checkpoint (.json) to retain actor, critic, reward settings and
    counters. Adam moments and RNG state are not serialized; a loaded browser
-   checkpoint is a continuation with a fresh optimizer, not a bitwise resume.
+   checkpoint is a continuation with a fresh optimizer and fresh qualification streak, not a bitwise resume.
    The site does not automatically persist files: download before closing. After any completed independent test, click Export tested policy (.zip) to save the exact tested actor, performance report, C++ header and Arduino inference self-test.
 
 Browser observation: three floor sensors, three simulated IR directions,

@@ -1,3 +1,5 @@
+> **Dashboard v4:** browser training requires three consecutive 500-match passes on a frozen actor, default 90%. Training auto-continues after failures. See [qualification and update guide](docs/QUALIFICATION_V4.md).
+
 # Browser-first Zumo Training Lab
 
 Open the published GitHub Pages URL, or serve the prebuilt docs folder locally. Browser training is the default and does not require Python or PyTorch. See **[Browser quick start: upload, import, train and export](docs/BROWSER_QUICKSTART.md)**. Native training in the remaining sections is optional.
@@ -227,3 +229,11 @@ static site. See [Browser and Mac M3 lab guide](docs/BROWSER_LAB.md).
   checkpoint restores the native trainer's full state, and remains Python-only.
 - Browser and native evaluations use different RNG implementations and must each be
   independently tested. A validation snapshot is not proof of target wins.
+
+**Match rule update:** 2:30 maximum (150 simulated seconds, 1,500 control
+steps). Ring-outs terminate early; timeout is a draw. The browser Reward
+monitor records the actual reward and signed components every displayed-arena
+step, with cumulative return, step inspection and CSV download. Retrain and
+independently evaluate prior actors under the new horizon; previous 20-second
+validation records are not comparable. Legacy JSON preserves the actor only
+for this horizon change; native old checkpoints must be warm-started via NPZ.
