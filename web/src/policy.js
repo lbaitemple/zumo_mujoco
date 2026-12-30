@@ -29,7 +29,7 @@ export function readNPZ(buffer){
  if(buffer.byteLength>4e6)throw Error('Actor NPZ exceeds 4 MB');
  const entries=unzipSync(new Uint8Array(buffer),{filter:file=>file.originalSize<=200100});
  const p={};for(const k of [...keys,'logstd']){if(!entries[k+'.npy'])throw Error('Missing actor array '+k);p[k]=npy(entries[k+'.npy'])}
- const dims=[p.W0.shape[0],p.W0.shape[1],p.W1.shape[1],p.W2.shape[1]];if(!looks(dims))throw Error('Expected a 13-input Zumo 32U4 actor. Legacy 6/10-input policies use incompatible sensors.');
+ const dims=[p.W0.shape[0],p.W0.shape[1],p.W1.shape[1],p.W2.shape[1]];if(!looks(dims))throw Error('Expected a '+OBS_DIM+'-input actor (3 floor, 6 IR, time left, weight). 6/9/10/13-input policies are incompatible.');
  for(let i=0;i<3;i++){if(p['W'+i].shape.join(',')!==[dims[i],dims[i+1]].join(',')||p['b'+i].shape.join(',')!==String(dims[i+1]))throw Error('Actor shape mismatch')}
  if(p.logstd.shape.join(',')!=='2')throw Error('Expected two log standard deviations');
  return {dims,p:Object.fromEntries(keys.map(k=>[k,p[k].data])),logstd:p.logstd.data}

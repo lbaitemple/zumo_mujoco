@@ -10,7 +10,7 @@ from curriculum import STAGES,DEFAULT_STAGES,stage_at,pick,easy_reset
 from reward_config import DEFAULT_REWARD,resolve_reward
 
 ROOT=Path(__file__).resolve().parent
-DEFAULTS=dict(obs=13,hidden=32,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
+DEFAULTS=dict(obs=11,hidden=16,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
               epochs=6,lr=1e-4,critic_lr=3e-4,entropy=.005,phase="target",
               stage_steps=list(DEFAULT_STAGES),target_opponent="random",target_mix=.85,
               target_win_rate=.90,validation_trials=100,validation_seed=90000,
@@ -28,7 +28,7 @@ def main():
     group.add_argument("--resume",type=Path,help="restore complete PPO training checkpoint (.pt); same config")
     for key in ("hidden","seed","envs","workers","rollout","minibatch","epochs","validation_trials","validation_seed","validation_every","checkpoint_every"):
         p.add_argument("--"+key.replace("_","-"),type=int)
-    p.add_argument("--obs",type=int,choices=(13,))
+    p.add_argument("--obs",type=int,choices=(11,))
     for key in ("lr","critic_lr","entropy","target_mix","target_win_rate"):
         p.add_argument("--"+key.replace("_","-"),type=float)
     p.add_argument("--phase",choices=("auto","target",*STAGES))
@@ -44,7 +44,7 @@ def main():
         # Only tensors and primitive metadata are needed; do not unpickle arbitrary objects.
         ck=torch.load(a.resume,map_location="cpu",weights_only=True)
         if ck.get("format")!="zumo-v2-1":p.error("not a V2 training checkpoint; use --init for NPZ actors")
-        if ck.get("sensor_version")!=SENSOR_VERSION:p.error("incompatible sensor geometry; train a new 13-input actor")
+        if ck.get("sensor_version")!=SENSOR_VERSION:p.error("incompatible sensor geometry; train a new 11-input actor")
         if ck.get("match_seconds")!=MATCH_SECONDS or ck.get("control_dt")!=DT:p.error("checkpoint was trained for a different match duration; initialize from its .npz actor using --init and evaluate again")
     config={"sensor_version":SENSOR_VERSION,"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON}
     for k,v in DEFAULTS.items():
@@ -122,7 +122,7 @@ def main():
     print("Reward weights:",json.dumps(a.reward_weights,sort_keys=True),flush=True)
     print("Resume restores training state, starts new MuJoCo episodes." if ck else "Starting new PPO optimizer/critic.",flush=True)
     train_header=["update","steps","stage","wins","losses","draws","mean_match_return","policy_loss","value_loss","approx_kl","clip_fraction","steps_per_second"]
-    val_header=["update","steps","opponent","trials","wins","losses","draws","win_rate","mean_return","contact_rate","match_seconds","control_dt","max_steps"]
+    val_header=["update","steps","opponent","trials","wins","losses","draws","win_rate","mean_return","contact_rate","heavier_win_rate","equal_win_rate","lighter_win_rate","match_seconds","control_dt","max_steps"]
     def log_file(name,header):
         path=out/name;new=not path.exists() or path.stat().st_size==0
         f=path.open("a",newline="");writer=csv.DictWriter(f,fieldnames=header)

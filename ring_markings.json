@@ -1,0 +1,16 @@
+{
+  "start_lines": {
+    "enabled": true,
+    "outer_separation_m": 0.10,
+    "length_m": 0.10,
+    "width_m": 0.01,
+    "brightness_range": [0.15, 0.55]
+  },
+  "border_text": {
+    "enabled": true,
+    "text": "TEMPLE SUMOBOT CHALLENGE",
+    "repeats": 2,
+    "height_m": 0.035,
+    "brightness": 0.05
+  }
+}

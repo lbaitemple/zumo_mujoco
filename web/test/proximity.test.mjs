@@ -7,5 +7,5 @@ for(const row of fixtures){
  assert.equal(v.length,6);
  for(let i=0;i<6;i++){assert(Math.abs(v[i]-row.expected[i])<1e-6);assert(v[i]>=0&&v[i]<=1);assert(Math.abs(v[i]*6-Math.round(v[i]*6))<1e-6)}
 }
-assert.equal(OBS_ORDER.length,13);assert.equal(OBS_DIM,13);
-console.log('IR13: 68 browser/native geometry parity cases, normalized counts, order.');
+assert.equal(OBS_ORDER.length,11);assert.equal(OBS_DIM,11);
+console.log('IR model: '+fixtures.length+' browser/native geometry parity cases, normalized counts, order.');

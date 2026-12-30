@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
 from reward_config import select_reward,resolve_reward,DEFAULT_REWARD
+SENSOR_VERSION=json.loads((ROOT/"sensor_geometry.json").read_text())["version"]
 
 MODES=("seed","warmstart_best","warmstart_latest","resume_best","resume_latest")
 ARTIFACTS=("zumo-cpu-experiment","zumo-gpu-experiment")
@@ -72,11 +73,11 @@ def main():
             ck=torch.load(source,map_location="cpu",weights_only=True)
             if ck.get("format")!="zumo-v2-1":p.error("not a compatible V2 training checkpoint; warmstart an NPZ instead")
             previous=ck["config"]
-            if previous.get("sensor_version")!="zumo32u4-ir13-v1":p.error("legacy sensor model: choose seed for IR13 retraining")
+            if previous.get("sensor_version")!=SENSOR_VERSION:p.error("different sensor model: choose seed and retrain")
         else:
             if not (parent/"config.json").is_file():p.error("prior train/config.json is missing; use the whole previous artifact")
             previous=json.loads((parent/"config.json").read_text())
-            if previous.get("sensor_version")!="zumo32u4-ir13-v1":p.error("legacy sensor model: choose seed for IR13 retraining")
+            if previous.get("sensor_version")!=SENSOR_VERSION:p.error("different sensor model: choose seed and retrain")
     try:
         weights=select_reward(a.reward_profile,a.reward_weights,previous.get("reward_weights"))
     except (ValueError,TypeError) as exc:p.error(str(exc))

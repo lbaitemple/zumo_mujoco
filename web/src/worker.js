@@ -1,8 +1,9 @@
-import {initPhysics,Arena,RNG,opponent,clip,CONTROL_DT,MATCH_SECONDS,HORIZON} from './physics.js';
+import {initPhysics,Arena,RNG,opponent,pickOpponent,clip,CONTROL_DT,MATCH_SECONDS,HORIZON} from './physics.js';
 import {readNPZ,writeNPZ,clone,randomNet,toJSON,fromJSON,forward,act,sample,selectBackend,PPO} from './policy.js';
 import {policyBundle} from './export.js';
 import seedURL from './seed.npz?url';
 import {SENSOR_VERSION} from './proximity.js';
+import {WEIGHT_NAMES} from './match.js';
 import profiles from './rewards.json';
 import {VALIDATION_TRIALS,REQUIRED_ROUNDS,validationKey,roundSeed,independentSeedAllowed,advanceQualification,requiredWins} from './validation.js';
 const send=(type,data={})=>postMessage({type,...data}), yieldNow=()=>new Promise(r=>setTimeout(r,0)), delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -12,7 +13,9 @@ function flushTrace(){if(activeTrace?.pending.length){send('traceSteps',{id:acti
 function beginTrace(mode,side,opponentMode){flushTrace();activeTrace={id:++traceSerial,pending:[],all:[],mode,side,opponent:opponentMode};send('traceStart',{id:activeTrace.id,mode,side,opponent:opponentMode,maxSeconds:MATCH_SECONDS,dt:CONTROL_DT});return activeTrace}
 function recordTrace(r,side,total,force=false){if(!activeTrace)return;const row={step:r.t,time:r.t*CONTROL_DT,reward:r.rewards[side],total,terms:r.terms[side],done:r.done,result:r.done?result(r.winner,side):null};activeTrace.pending.push(row);activeTrace.all.push(row);if(force||r.done||activeTrace.pending.length>=16)flushTrace()}
 
-let steps=0,updates=0,episodes=0,history=[],recent=[],validation=null,preview,previewObs,previewReturn=0,previewContact=false,trainedWeights=JSON.stringify(profiles.default),settings={weights:{...profiles.default},opponent:'random',target:.9};
+let steps=0,updates=0,episodes=0,history=[],recent=[],validation=null,preview,previewObs,previewReturn=0,previewContact=false,trainedWeights=JSON.stringify(profiles.default),settings={weights:{...profiles.default},opponent:'random',target:.9,myWeight:'random'};
+// Learner's chosen weight as robot A's category, null for random.
+const weightFor=(mode,side)=>{const k=Object.keys(WEIGHT_NAMES).find(k=>WEIGHT_NAMES[k]===mode);return k===undefined?null:side===0?Number(k):0-Number(k)};
 const rng=new RNG(31221),makeCritic=()=>randomNet([14+actor.dims[0],64,64,1],rng);
 function report(extra={}){send('stats',{steps,updates,episodes,dims:actor.dims,bestRate,bestKey,validation,history,qualification,validationSerial,recent:counts(recent),backend,...extra})}
 function counts(a){return {wins:a.filter(x=>x==='win').length,losses:a.filter(x=>x==='loss').length,draws:a.filter(x=>x==='draw').length}}
@@ -21,29 +24,29 @@ function command(o,i,mode,r){return opponent(mode,o[i].slice(0,actor.dims[0]),r,
 function actions(a,o,side,mode,r){const out=[];out[side]=a;out[1-side]=command(o,1-side,mode,r);return out}
 function status(text){send('status',{text,busy})}
 function setBusy(b,text){busy=b;abort=false;status(text)}
-let previewTrace=null;
-function resetPreview(){previewTrace=beginTrace("Preview",0,settings.opponent);previewObs=preview.reset();previewReturn=0;previewContact=false;send('frame',{p:preview.poses(),obs:previewObs[0],applied:[[0,0],[0,0]],t:0,terms:{},reward:0,total:0,contact:false,side:0,done:false})}
-function show(r,side,total,contact){send('frame',{p:r.p,obs:r.obs[side],applied:r.applied,t:r.t,terms:r.terms[side],reward:r.rewards[side],total,contact,side,done:r.done,result:r.done?result(r.winner,side):null})}
-function previewStep(){if(preview.done||previewTrace!==activeTrace||activeTrace.opponent!==settings.opponent)resetPreview();const r=preview.step(actions(act(actor,previewObs[0].slice(0,actor.dims[0])),previewObs,0,settings.opponent,preview.rng),settings.weights);previewObs=r.obs;previewReturn+=r.rewards[0];previewContact||=r.contact;recordTrace(r,0,previewReturn,true);show(r,0,previewReturn,previewContact);return r.done}
-function getConfig(c){const w={};for(const k in profiles.default){const n=Number(c.weights?.[k]);if(!Number.isFinite(n)||n<0||n>(["win_bonus","loss_penalty","draw_penalty"].includes(k)?1000:100))throw Error('Invalid reward: '+k);w[k]=n}let o=c.opponent;if(!['random','forward','idle','rule','policy'].includes(o))throw Error('Invalid opponent');const target=Number(c.target);if(!(target>0&&target<=1))throw Error('Target must be between 0 and 100%');return {...settings,...c,weights:w,opponent:o,target}}
+let previewTrace=null,previewOpponent='random',previewWeight='random';
+function resetPreview(){previewTrace=beginTrace("Preview",0,settings.opponent);previewWeight=settings.myWeight;previewObs=preview.reset(false,null,weightFor(previewWeight,0));previewOpponent=pickOpponent(settings.opponent,preview.rng);previewReturn=0;previewContact=false;send('frame',{p:preview.poses(),obs:previewObs[0],applied:[[0,0],[0,0]],t:0,terms:{},reward:0,total:0,contact:false,side:0,done:false})}
+function show(r,side,total,contact){send('frame',{p:r.p,obs:r.obs[side],applied:r.applied,t:r.t,terms:r.terms[side],reward:r.rewards[side],total,contact,side,done:r.done,timeout:r.timeout,result:r.done?result(r.winner,side):null})}
+function previewStep(){if(preview.done||previewTrace!==activeTrace||activeTrace.opponent!==settings.opponent||previewWeight!==settings.myWeight)resetPreview();const r=preview.step(actions(act(actor,previewObs[0].slice(0,actor.dims[0])),previewObs,0,previewOpponent,preview.rng),settings.weights);previewObs=r.obs;previewReturn+=r.rewards[0];previewContact||=r.contact;recordTrace(r,0,previewReturn,true);show(r,0,previewReturn,previewContact);return r.done}
+function getConfig(c){const w={};for(const k in profiles.default){const n=Number(c.weights?.[k]);if(!Number.isFinite(n)||n<0||n>(["win_bonus","loss_penalty","draw_penalty"].includes(k)?1000:100))throw Error('Invalid reward: '+k);w[k]=n}let o=c.opponent;if(!['random','forward','idle','rule','policy','mixed'].includes(o))throw Error('Invalid opponent');const myWeight=c.myWeight??'random';if(!['random',...Object.values(WEIGHT_NAMES)].includes(myWeight))throw Error('Invalid robot weight');const target=Number(c.target);if(!(target>0&&target<=1))throw Error('Target must be between 0 and 100%');return {...settings,...c,weights:w,opponent:o,target,myWeight}}
 function apply(c){settings=getConfig(c)}
 function disposeOpt(){optimizer?.dispose();optimizer=null}
 function resetBest(){best=null;bestRate=-1;bestKey='';validation=null;history=[];qualification=[]}
-async function evaluate(a,mode,trials,seed,w,label,display=false){
- const arena=new Arena(core,seed);let wins=0,losses=0,draws=0,contacts=0,returns=0;
+async function evaluate(a,mode,trials,seed,w,label,display=false,learnerWeight='random'){
+ const arena=new Arena(core,seed);let wins=0,losses=0,draws=0,contacts=0,returns=0,timeWins=0;const byWeight=Object.fromEntries(Object.values(WEIGHT_NAMES).map(k=>[k,{wins:0,trials:0}]));
  const progressType=display?'testProgress':'validationProgress';
  const progress=()=>send(progressType,{done:wins+losses+draws,trials,wins,losses,draws,opponent:mode,seed,label,steps,round:display?null:qualification.length+1,winRate:(wins+losses+draws)?wins/(wins+losses+draws):null});
  progress();
  try{for(let n=0;n<trials&&!abort;n++){
-  const side=n%2,rng=new RNG(seed+1000000+n);let obs=arena.reset(false,seed+n),r,ret=0,hit=false;beginTrace(display?"Independent test":"Validation",side,mode);
-  while(!arena.done&&!abort){r=arena.step(actions(act(a,obs[side].slice(0,a.dims[0])),obs,side,mode,rng),w);obs=r.obs;ret+=r.rewards[side];hit||=r.contact;recordTrace(r,side,ret);if(r.t%16===0||r.done)show(r,side,ret,hit);if(r.t%24===0)await yieldNow()}
-  flushTrace();if(abort)break;const s=result(r.winner,side);if(s==='win')wins++;else if(s==='loss')losses++;else draws++;contacts+=Number(hit);returns+=ret;
+  const side=n%2,rng=new RNG(seed+1000000+n);let obs=arena.reset(false,seed+n,weightFor(learnerWeight,side)),r,ret=0,hit=false;const foe=pickOpponent(mode,rng),group=byWeight[WEIGHT_NAMES[Math.sign(obs[side][10])]];beginTrace(display?"Independent test":"Validation",side,mode);
+  while(!arena.done&&!abort){r=arena.step(actions(act(a,obs[side].slice(0,a.dims[0])),obs,side,foe,rng),w);obs=r.obs;ret+=r.rewards[side];hit||=r.contact;recordTrace(r,side,ret);if(r.t%16===0||r.done)show(r,side,ret,hit);if(r.t%24===0)await yieldNow()}
+  flushTrace();if(abort)break;const s=result(r.winner,side);group.trials++;if(s==='win'){wins++;group.wins++;if(r.timeout)timeWins++}else if(s==='loss')losses++;else draws++;contacts+=Number(hit);returns+=ret;
   progress();if(display)show(r,side,ret,hit);else status('Validation '+(qualification.length+1)+'/'+REQUIRED_ROUNDS+' · '+(n+1)+' / '+trials+' matches');
   await yieldNow()
  }
  }finally{arena.dispose()}
  let n=wins+losses+draws;const p=n?wins/n:0,z=1.96,den=1+z*z/Math.max(1,n),center=(p+z*z/(2*Math.max(1,n)))/den,half=z*Math.sqrt((p*(1-p)+z*z/(4*Math.max(1,n)))/Math.max(1,n))/den;
- return {label,opponent:mode,wins,losses,draws,trials:n,requested:trials,winRate:p,contactRate:n?contacts/n:0,meanReturn:n?returns/n:0,ci:[Math.max(0,center-half),Math.min(1,center+half)],seed,matchSeconds:MATCH_SECONDS,controlDt:CONTROL_DT,maxSteps:HORIZON,complete:n===trials}
+ return {label,opponent:mode,learnerWeight,byWeight,timeWins,wins,losses,draws,trials:n,requested:trials,winRate:p,contactRate:n?contacts/n:0,meanReturn:n?returns/n:0,ci:[Math.max(0,center-half),Math.min(1,center+half)],seed,matchSeconds:MATCH_SECONDS,controlDt:CONTROL_DT,maxSteps:HORIZON,complete:n===trials}
 }
 async function validate(cfg){
  // No PPO updates between passing rounds: all three are evidence for this exact actor.
@@ -75,7 +78,7 @@ async function train(c){
   report();let targetReached=await validate(cfg);
   if(abort)return;
   if(targetReached){send('notice',{text:'QUALIFIED: all three 500-match rounds passed. Save champion and run independent test.'});return}
-  for(let i=0;i<envs;i++){const ar=new Arena(core,Math.floor(rng.next()*2e9));arenas.push({ar,obs:ar.reset(),side:i%2,ret:0,contact:false,trace:null})}
+  for(let i=0;i<envs;i++){const ar=new Arena(core,Math.floor(rng.next()*2e9));arenas.push({ar,obs:ar.reset(),opp:pickOpponent(cfg.opponent,rng),side:i%2,ret:0,contact:false,trace:null})}
   let start=steps,started=performance.now(),lastVal=updates,block=1;const d=actor.dims[0],gd=critic.dims[0];
   while(!targetReached&&!abort){
    // budget is the size of one automatically repeated training block, not a stop condition.
@@ -84,9 +87,9 @@ async function train(c){
    const n=tmax*envs,x=new Float32Array(n*d),g=new Float32Array(n*gd),z=new Float32Array(n*2),lp=new Float32Array(n),adv=new Float32Array(n),ret=new Float32Array(n),rewards=new Float32Array(n),values=new Float32Array(n),done=new Uint8Array(n);
    for(let t=0;t<tmax&&!abort;t++){for(let i=0;i<envs;i++){const e=arenas[i],k=t*envs+i,o=e.obs[e.side].slice(0,d),global=e.ar.global(e.side,e.obs,d),s=sample(actor,o,rng);
     x.set(o,k*d);g.set(global,k*gd);z.set(s.z,k*2);lp[k]=s.lp;values[k]=forward(critic,global)[0];
-    const r=e.ar.step(actions(s.a,e.obs,e.side,cfg.opponent,rng),cfg.weights);rewards[k]=r.rewards[e.side];done[k]=Number(r.done);e.ret+=rewards[k];e.contact||=r.contact;e.obs=r.obs;
+    const r=e.ar.step(actions(s.a,e.obs,e.side,e.opp,rng),cfg.weights);rewards[k]=r.rewards[e.side];done[k]=Number(r.done);e.ret+=rewards[k];e.contact||=r.contact;e.obs=r.obs;
     if(i===0){if(!e.trace){e.trace=beginTrace("Training arena 1",e.side,cfg.opponent)}else if(e.trace!==activeTrace){flushTrace();activeTrace=e.trace;send("traceStart",{id:activeTrace.id,mode:activeTrace.mode,side:activeTrace.side,opponent:activeTrace.opponent,maxSeconds:MATCH_SECONDS,dt:CONTROL_DT});send("traceSteps",{id:activeTrace.id,rows:activeTrace.all})}recordTrace(r,e.side,e.ret);if(r.t%8===0||r.done||r.t===1)show(r,e.side,e.ret,e.contact)}
-    if(r.done){recent.push(result(r.winner,e.side));recent=recent.slice(-100);episodes++;e.side=1-e.side;e.obs=e.ar.reset();e.ret=0;e.contact=false;e.trace=null}
+    if(r.done){recent.push(result(r.winner,e.side));recent=recent.slice(-100);episodes++;e.side=1-e.side;e.obs=e.ar.reset();e.opp=pickOpponent(cfg.opponent,rng);e.ret=0;e.contact=false;e.trace=null}
    }
    if(t%8===0)await yieldNow()
    }
@@ -111,7 +114,7 @@ async function download(kind,cfg){
 }
 async function loadCheckpoint(data,name){
  let newA,newC,newBest=null,s=null;if(name.toLowerCase().endsWith('.npz')){newA=readNPZ(data);newC=randomNet([14+newA.dims[0],64,64,1],rng)}
- else{s=JSON.parse(new TextDecoder().decode(data));if(s.format!=='zumo-browser-ppo-v1'||s.sensorVersion!==SENSOR_VERSION)throw Error('Incompatible checkpoint sensor model. Start with the new 13-input seed or import a compatible 13-input NPZ.');newA=fromJSON(s.actor,true);newC=fromJSON(s.critic,false);if(newC.dims[0]!==14+newA.dims[0])throw Error('Critic input mismatch');if(s.best)newBest=fromJSON(s.best,true);if(newBest&&newBest.dims.join(',')!==newA.dims.join(','))throw Error('Best actor mismatch');settings=getConfig({weights:s.weights,opponent:s.opponent,target:s.target})}
+ else{s=JSON.parse(new TextDecoder().decode(data));if(s.format!=='zumo-browser-ppo-v1'||s.sensorVersion!==SENSOR_VERSION)throw Error('Incompatible checkpoint sensor model. Start with the bundled 11-input seed or import an 11-input NPZ.');newA=fromJSON(s.actor,true);newC=fromJSON(s.critic,false);if(newC.dims[0]!==14+newA.dims[0])throw Error('Critic input mismatch');if(s.best)newBest=fromJSON(s.best,true);if(newBest&&newBest.dims.join(',')!==newA.dims.join(','))throw Error('Best actor mismatch');settings=getConfig({weights:s.weights,opponent:s.opponent,target:s.target})}
  const compatible=s?.matchSeconds===MATCH_SECONDS&&s?.controlDt===CONTROL_DT;if(s&&!compatible){newC=randomNet([14+newA.dims[0],64,64,1],rng);newBest=null}disposeOpt();trainedWeights=JSON.stringify(s?.trainedWeights||settings.weights);actor=newA;critic=newC;steps=compatible?number(s.steps,0,1e12,'steps'):0;updates=compatible?number(s.updates,0,1e12,'updates'):0;episodes=compatible?number(s.episodes,0,1e12,'episodes'):0;recent=[];resetBest();validationSerial=compatible&&Number.isSafeInteger(s.validationSerial)&&s.validationSerial>=0?s.validationSerial:validationSerial;if(s&&newBest){best=newBest;bestRate=number(s.bestRate,0,1,'best rate',false);bestKey=String(s.bestKey);history=Array.isArray(s.history)?s.history.filter(x=>Number.isFinite(x.steps)&&Number.isFinite(x.rate)&&Number.isFinite(x.best)).slice(-100):[];if(s.validation?.complete&&Number.isFinite(s.validation.winRate)&&s.validation.matchSeconds===MATCH_SECONDS)validation=s.validation}
  send('config',{weights:settings.weights,opponent:settings.opponent,target:settings.target,ui:s?.ui});resetPreview();report();send('loaded',{name});send('notice',{text:s&&!compatible?'Previous-duration checkpoint: actor retained; critic, counters and validation reset for 150-second matches.':'Checkpoint loaded. Adam and the three-round qualification start fresh.'})
 }
@@ -121,7 +124,7 @@ onmessage=async({data:m})=>{
  try{
   if(m.type==='train')await train(m.config);
   else if(m.type==='validate'){const cfg=getConfig(m.config);cfg.validationTrials=VALIDATION_TRIALS;const key=validationKey(cfg);if(bestKey!==key){resetBest();bestKey=key}apply(cfg);setBusy('validate','Validating current actor…');report();const met=await validate(cfg);if(!abort)send('notice',{text:met?'QUALIFIED: three consecutive 500-match rounds passed. Run independent test.':'Validation below target. Train / continue to improve.'})}
-  else if(m.type==='test'){apply(m.config);const qualified=qualification.length===REQUIRED_ROUNDS&&bestKey===validationKey(settings);const chosen=m.config.policy==='best'&&best&&!qualified?best:actor;const label=qualified&&chosen===actor?'Qualified champion':chosen===best?'Best single-round actor':'Latest actor';const trials=number(m.config.trials,1,1000,'test trials'),seed=number(m.config.seed,0,2e9,'seed');if(!independentSeedAllowed(seed,trials)||(seed<90200&&seed+trials>90000))throw Error('Test seeds overlap validation seeds; choose a different test seed');setBusy('test','Running independent test…');const r=await evaluate(chosen,settings.opponent,trials,seed,settings.weights,label,true);if(r.complete)tested={actor:clone(chosen),result:r,target:settings.target,weights:{...settings.weights}};send('testResult',{result:r,target:settings.target,hasTested:!!tested})}
+  else if(m.type==='test'){apply(m.config);const qualified=qualification.length===REQUIRED_ROUNDS&&bestKey===validationKey(settings);const chosen=m.config.policy==='best'&&best&&!qualified?best:actor;const label=qualified&&chosen===actor?'Qualified champion':chosen===best?'Best single-round actor':'Latest actor';const trials=number(m.config.trials,1,1000,'test trials'),seed=number(m.config.seed,0,2e9,'seed');if(!independentSeedAllowed(seed,trials)||(seed<90200&&seed+trials>90000))throw Error('Test seeds overlap validation seeds; choose a different test seed');setBusy('test','Running independent test…');const r=await evaluate(chosen,settings.opponent,trials,seed,settings.weights,label,true,settings.myWeight);if(r.complete)tested={actor:clone(chosen),result:r,target:settings.target,weights:{...settings.weights}};send('testResult',{result:r,target:settings.target,hasTested:!!tested})}
   else if(m.type==='play'){apply(m.config);setBusy('play','Playing deterministic policy…');while(!abort){if(previewStep())break;await delay(100/(m.speed||1))}}
   else if(m.type==='step'){apply(m.config);previewStep()}
   else if(m.type==='reset'){resetPreview()}

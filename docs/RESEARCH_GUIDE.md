@@ -41,7 +41,7 @@ python train_gpu.py `
   --device cuda `
   --init "$HOME\Downloads\Zumo_MuJoCo_PPO_GPU\artifacts\rtx4090_run3\best.npz" `
   --phase target `
-  --obs 10 --hidden 32 `
+  --obs 11 --hidden 16 `
   --steps 5000000 `
   --envs 32 --workers 8 `
   --rollout 256 --minibatch 512 `
@@ -53,8 +53,8 @@ python train_gpu.py `
 If you don't have your own weight file, use
 `--init policies/seed.npz` instead. The old example actor ships
 with this repository and is not a 90%-verified policy. V1 example weights are NOT your personal
-training results. Omit --init to train from scratch. Use --obs 6 --hidden 16
-to keep the old actor size, or --reward v1 for legacy shaping (not an exact
+training results. Omit --init to train from scratch. Use --hidden 32
+for a larger actor (too big for the Zumo 32U4 with its OLED on), or --reward v1 for legacy shaping (not an exact
 reproduction of all old training hyperparameters; evaluation uses V2 rewards).
 Widening an existing actor preserves initial deterministic motor outputs within
 floating-point tolerance. It adds random hidden features with zero initial
@@ -170,11 +170,10 @@ python export.py --checkpoint artifacts/v2_run1/best.npz --out artifacts/v2_run1
 
 Produces portable C++ float inference, storing weights in AVR PROGMEM when
 compiled on AVR and standard const arrays otherwise; includes test vectors.
-6-16-16-2 has 418 deterministic parameters (1,672 bytes), 10-32-32-2 has
-1,474 (5,896 bytes), excluding two training-only log std parameters. This
-is weight storage, not total program or SRAM usage. The larger actor requires
-calibrated encoder speed and previous-command inputs and may exceed practical
-32U4 timing or firmware space. Do not flash this header alone; connect and
+11-16-16-2 has 498 deterministic parameters (1,992 bytes), 11-32-32-2 has
+1,506 (6,024 bytes), excluding two training-only log std parameters. This
+is weight storage, not total program or SRAM usage. The larger actor
+may exceed practical 32U4 timing or firmware space. Do not flash this header alone; connect and
 calibrate sensors, motors and timing, include safety logic, benchmark runtime,
 and consider an ESP32-S3 if required. It does not include a complete hardware
 firmware or quantization.
@@ -183,14 +182,15 @@ firmware or quantization.
 
 - 0–2: floor reflectance L/C/R (0 dark, 1 boundary)
 - 3–8: six IR brightness counts divided by six, in receiver order L/F/R and transmitter group order L/R. See [sensor model](IR13_SENSOR_MODEL.md).
-- 9–10: track speed estimates L/R from rigid-body velocities, normalised by
-  MAX_SPEED=.30 m/s and clipped to [-1,1] (idealized encoders).
-- 11–12: previous commanded motors L/R, [-1,1], before safety override/delay.
-- Actor: 13 → 32 → 32 → 2, tanh hidden and bounded continuous output.
-  Configurable hidden width; 13 inputs are required. During PPO the actor
+- 9: match time left, 1 at the start and 0 at the limit.
+- 10: weight category, +1 heavier, 0 equal, -1 lighter than the opponent.
+- Track speeds and previous commands are not actor inputs: they need encoder
+  calibration on the robot. The critic still sees true velocities in training.
+- Actor: 11 → 16 → 16 → 2, tanh hidden and bounded continuous output.
+  Configurable hidden width; 11 inputs are required. During PPO the actor
   samples a Gaussian latent action, followed by tanh. Evaluation uses tanh
   of the mean, with no stochastic exploration.
-- Critic: 27 → 64 → 64 → 1 for 13 inputs. Includes privileged two-robot
+- Critic: 25 → 64 → 64 → 1 for 11 inputs. Includes privileged two-robot
   pose/velocity state, not required during deployment.
 - Default control tick 0.10 s, MuJoCo integrator tick 0.005 s, match time limit
   1,500 ticks (150 simulated seconds). Observation/actuation randomization
@@ -201,8 +201,9 @@ firmware or quantization.
 
 ## V2 reward
 
-Terminal +20 win, -20 loss, -5 draw at simultaneous exit; a timeout adds -5
-to the last shaped step. Signed progress rewards reduce out-and-back loops.
+Terminal +20 win, -20 loss, -5 draw at simultaneous exit; a timeout adds +20
+for the lighter robot, -20 for the heavier, or -5 each for equal weights, to the
+last shaped step. Signed progress rewards reduce out-and-back loops.
 Nonterminal terms (per control step; sum clipped to [-1,1]):
 
 | Term | Coefficient |

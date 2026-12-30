@@ -1,4 +1,4 @@
-"""Tests for the physical geometry approximation and the IR13 observation contract."""
+"""Tests for the physical geometry approximation and the 11-input observation contract (3 floor, 6 IR, time left, weight)."""
 import unittest,json, tempfile
 from pathlib import Path
 import numpy as np
@@ -6,7 +6,7 @@ from proximity import proximity, OBS_DIM, OBS_ORDER
 from ppo import Actor
 from environment import Sumo
 ROOT=Path(__file__).resolve().parents[1]
-class IR13(unittest.TestCase):
+class SensorModel(unittest.TestCase):
     def test_geometry(self):
         front=proximity([0,0,0],[.20,0,0])
         left=proximity([0,0,0],[0,.20,0])
@@ -22,14 +22,14 @@ class IR13(unittest.TestCase):
     def test_actor_observation(self):
         env=Sumo(20,False)
         obs,_,_,_=env.step([[.5,-.4],[.1,.3]])
-        self.assertEqual(obs.shape,(2,13))
-        self.assertEqual(env.global_observation(0,obs).shape,(27,))
-        np.testing.assert_allclose(obs[:,-2:],[[.5,-.4],[.1,.3]])
+        self.assertEqual(obs.shape,(2,11))
+        self.assertEqual(env.global_observation(0,obs).shape,(25,))
         np.testing.assert_allclose(obs[:,3:9]*6,np.round(obs[:,3:9]*6))
-        self.assertEqual(Actor.load(ROOT/'policies/seed.npz').net.dims,(13,32,32,2))
+        self.assertEqual(Actor.load(ROOT/'policies/seed.npz').net.dims,(11,16,16,2))
         self.assertEqual(len(OBS_ORDER),OBS_DIM)
         np.testing.assert_array_equal(Actor().act(obs).shape,(2,2))
-        with self.assertRaises(ValueError):Actor(dims=(10,32,32,2))
+        for n in (6,9,10,13):
+            with self.assertRaises(ValueError):Actor(dims=(n,16,16,2))
     def test_browser_native_geometry_fixture(self):
         fixtures=json.loads((ROOT/'web/test/proximity-fixtures.json').read_text())
         for row in fixtures:

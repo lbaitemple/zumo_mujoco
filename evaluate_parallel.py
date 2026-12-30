@@ -8,6 +8,7 @@ from sim_pool import SimPool
 from reward_config import resolve_reward,DEFAULT_REWARD
 
 ROOT=Path(__file__).resolve().parent
+WEIGHT_NAMES={1:"heavier",0:"equal",-1:"lighter"}
 
 def evaluate_parallel(actor,mode,trials,seed,envs=16,workers=4,other=None,randomize=True,reward_version="v2",reward_weights=None):
     N=min(trials,envs);results=[]
@@ -18,6 +19,7 @@ def evaluate_parallel(actor,mode,trials,seed,envs=16,workers=4,other=None,random
             obs,_=pool.reset([seed+int(j) for j in ids],easy=False)
             sides=ids%2;active=np.arange(N)<n
             rngs=[np.random.default_rng(seed+1000000+int(j)) for j in ids]
+            weights=obs[np.arange(N),sides,10].astype(int)
             returns=np.zeros(N);contacts=np.zeros(N,dtype=bool)
             for step in range(HORIZON):
                 if not active.any():break
@@ -32,14 +34,18 @@ def evaluate_parallel(actor,mode,trials,seed,envs=16,workers=4,other=None,random
                 contacts|=contact&active
                 for i in np.flatnonzero(active&done):
                     outcome="draw" if winner[i]<0 else "win" if winner[i]==sides[i] else "loss"
-                    results.append({"seed":int(seed+ids[i]),"side":int(sides[i]),"result":outcome,
+                    results.append({"seed":int(seed+ids[i]),"side":int(sides[i]),"weight":WEIGHT_NAMES[weights[i]],"result":outcome,
                                     "return":float(returns[i]),"contact":bool(contacts[i]),"steps":step+1,"sim_time_seconds":(step+1)*DT})
                 active&=~done
             if active.any():raise RuntimeError("match did not terminate at horizon")
     w=sum(r["result"]=="win" for r in results);l=sum(r["result"]=="loss" for r in results)
+    def rate(name):
+        group=[r["result"]=="win" for r in results if r["weight"]==name]
+        return float(np.mean(group)) if group else ""
     return {"opponent":mode,"trials":trials,"wins":w,"losses":l,"draws":trials-w-l,
             "win_rate":w/trials,"mean_return":float(np.mean([r["return"] for r in results])),
-            "contact_rate":float(np.mean([r["contact"] for r in results])),"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON},results
+            "contact_rate":float(np.mean([r["contact"] for r in results])),"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON,
+            **{name+"_win_rate":rate(name) for name in WEIGHT_NAMES.values()}},results
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

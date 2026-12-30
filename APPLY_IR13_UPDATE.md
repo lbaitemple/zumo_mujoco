@@ -1,3 +1,5 @@
+> Historical notes for the earlier 13-input version (v5). The current version uses 11 inputs and an 11 → 16 → 16 → 2 actor; see README.md.
+
 # Zumo MuJoCo IR13 — Dashboard v5 update
 
 This is a source + prebuilt website **overlay**, based on the existing `lbaitemple/zumo_mujoco` main branch at commit `6e30dd1a58e9b889e482c528ec800f0f0143458b`. It is not a replacement for unrelated repository files. Keep your saved checkpoints outside the source tree.

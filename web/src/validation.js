@@ -5,7 +5,7 @@ export const REQUIRED_ROUNDS=3;
 export const VALIDATION_SEED_START=1000000000;
 export const VALIDATION_SEED_END=1900000000;
 export const requiredWins=target=>Math.ceil(target*VALIDATION_TRIALS-1e-9);
-export const validationKey=cfg=>JSON.stringify(['qualification-v5-ir13',MATCH_SECONDS,cfg.weights,cfg.opponent,VALIDATION_TRIALS,REQUIRED_ROUNDS,cfg.target]);
+export const validationKey=cfg=>JSON.stringify(['qualification-v8-weights',MATCH_SECONDS,cfg.weights,cfg.opponent,VALIDATION_TRIALS,REQUIRED_ROUNDS,cfg.target]);
 export function roundSeed(serial){
  const seed=VALIDATION_SEED_START+serial*VALIDATION_TRIALS;
  if(!Number.isSafeInteger(serial)||serial<0||seed+VALIDATION_TRIALS>VALIDATION_SEED_END)throw Error('Validation seed space exhausted');

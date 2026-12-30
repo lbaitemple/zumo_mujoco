@@ -2,6 +2,7 @@
 import numpy as np
 import math
 from pathlib import Path
+from proximity import OBS_DIM
 
 LOG2PI=math.log(2*math.pi)
 
@@ -38,10 +39,10 @@ def logprob(mu,logstd,z):
     return (-.5*(((z-mu)*np.exp(-logstd))**2+2*logstd+LOG2PI)).sum(axis=-1)
 
 class Actor:
-    def __init__(self,rng=None,dims=(13,32,32,2)):
+    def __init__(self,rng=None,dims=(OBS_DIM,16,16,2)):
         rng=np.random.default_rng() if rng is None else rng
-        if len(dims)!=4 or dims[0] != 13 or dims[-1]!=2 or min(dims)<1:
-            raise ValueError("actor requires 13 inputs (Zumo 32U4 IR model); legacy 6/10-input policies are incompatible")
+        if len(dims)!=4 or dims[0]!=OBS_DIM or dims[-1]!=2 or min(dims)<1:
+            raise ValueError(f"actor requires {OBS_DIM} inputs (3 floor + 6 IR + time left + weight); 6/9/10/13-input policies are incompatible")
         self.net=MLP(dims,rng,actor=True)
         self.logstd=np.full(2,-.60,np.float32)
     def sample(self,x,rng):

@@ -15,6 +15,7 @@ OBS_ORDER=GEOMETRY["observation_order"]
 OBS_DIM=len(OBS_ORDER)
 LEVELS=GEOMETRY["brightness_levels"]
 RANGE=GEOMETRY["range_m"]
+NEAR=GEOMETRY["near_field_m"]
 EMITTERS=GEOMETRY["emitters"]
 RECEIVERS=GEOMETRY["receivers"]
 DEVICES=EMITTERS+RECEIVERS
@@ -30,6 +31,13 @@ SAMPLES=np.array([[x,y,nx,ny] for u in [.125,.375,.625,.875]
 def rotate(points,a):
     c,s=np.cos(a),np.sin(a)
     return points@np.array([[c,s],[-s,c]])
+def near_gaps(center,a):
+    """Distance from each device to the target's edge, inf if the target is not in front of it."""
+    local=rotate(POS-center,-a)
+    outside=np.maximum(np.maximum([xmin,ymin]-local,local-[xmax,ymax]),0)
+    aim=center-POS
+    ahead=np.sum(aim*DIRECTION,axis=1)>=.5*np.linalg.norm(aim,axis=1)
+    return np.where(ahead,np.linalg.norm(outside,axis=1),np.inf)
 def proximity(observer,target):
     """Return six normalized [0,1] counts, ordered by receiver then LED group."""
     observer,target=np.asarray(observer),np.asarray(target)
@@ -45,6 +53,9 @@ def proximity(observer,target):
     # Surface normal must face the emitter AND the receiver.
     incidence=np.clip(-np.sum(unit*normals[None,:,:],axis=2),0,1)
     strength=cone*np.sqrt(incidence)
+    # The cones above do not overlap within a few centimetres, but real IR
+    # receivers read strongest there. near_field_m=0 disables this correction.
+    gap=near_gaps(rel,a)
     result=[]
     for receiver in range(4,7):
         for group in range(2):
@@ -52,5 +63,7 @@ def proximity(observer,target):
             path=(distance[tx]+distance[receiver])/2
             envelope=np.clip(1-path/RANGE,0,1)
             power=np.max(strength[tx]*strength[receiver]*envelope)
+            close=np.min(gap[tx])
+            if max(close,gap[receiver])<NEAR:power=max(power,1-.25*(close+gap[receiver])/NEAR)
             result.append(np.ceil(np.clip(power,0,1)*LEVELS-1e-9)/LEVELS)
     return np.asarray(result,dtype=np.float32)

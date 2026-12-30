@@ -7,11 +7,11 @@ training and is not promised for a short lab.
 ## Lecture: state, action, reward, policy
 
 - State observed by actor: three floor sensors, six IR brightness counts (3 receivers × 2 LED groups),
-  two idealized track speed estimates, two previous motor commands.
+  match time left, weight category (+1 heavier, 0 equal, -1 lighter).
 - Action: two continuous normalized motor commands in [-1, 1].
-- Actor: 13–32–32–2. Critic: centralized 27–64–64–1. The critic helps PPO
+- Actor: 11–16–16–2. Critic: centralized 25–64–64–1. The critic helps PPO
   estimate future returns; it is not deployed to the robot.
-- Reward: +20 win, -20 loss, -5 draw (timeout includes final shaped step),
+- Reward: +20 win, -20 loss, -5 draw; on time the lighter robot wins and equal weights draw (timeout includes final shaped step),
   signed approach/heading/pushing progress, boundary and idle penalties.
   Look in environment.py's `Sumo.shaping_v2` and `Sumo.step`.
 - Physics: control step 0.1 s; MuJoCo physics step 0.005 s. CPU simulation;

@@ -1,4 +1,4 @@
-> **Dashboard v5 (IR13):** 13 actor inputs and corrected four-emitter / three-receiver proximity geometry. Older 6/10-input checkpoints are incompatible. See [IR13 sensor guide](docs/IR13_SENSOR_MODEL.md).
+> **Dashboard v7 (11 inputs):** an 11 → 16 → 16 → 2 actor: three floor sensors, six IR readings, match time left, and whether this robot is heavier, equal or lighter. No encoder calibration, and it fits the Zumo 32U4. Older 6/9/10/13-input checkpoints are incompatible. See the [sensor guide](docs/IR13_SENSOR_MODEL.md) and [match rules](#match-rules).
 
 > **Dashboard qualification:** browser training requires three consecutive 500-match passes on a frozen actor, default 90%. Training auto-continues after failures. See [qualification and update guide](docs/QUALIFICATION_V4.md).
 
@@ -22,8 +22,8 @@ motor/sensor calibration and hardware safety still need validation.
 | Component | Design |
 |---|---|
 | Simulator | MuJoCo rigid-body chassis contacts, CPU workers |
-| Actor | 13 → 32 → 32 → 2 by default; continuous left/right motor commands |
-| Critic | 27 → 64 → 64 → 1, centralized privileged state |
+| Actor | 11 → 16 → 16 → 2 by default; continuous left/right motor commands |
+| Critic | 25 → 64 → 64 → 1, centralized privileged state |
 | Training | PyTorch PPO, curriculum, frozen historical opponent pool |
 | Devices | NVIDIA CUDA, CPU, experimental Apple Metal/MPS |
 | Evaluation | deterministic actor; independent seeds; wins/losses/draws |
@@ -87,7 +87,7 @@ Open the HTML file in your browser, or omit `--headless` on supported viewers.
 
 ## 3. Fine-tune PPO
 
-Use the new deterministic untrained IR13 seed, or import a compatible **13-input** actor trained with this sensor model. Previous 6/10-input checkpoints have different feature semantics and are rejected. The trainer can widen hidden layers of an IR13 actor but cannot shrink them. Native full resumes additionally check the sensor-model version.
+Use the new deterministic untrained seed, or import a compatible **11-input** actor trained with this sensor model. Previous 6/9/10/13-input checkpoints have different feature semantics and are rejected. The trainer can widen hidden layers of a 9-input actor but cannot shrink them. Native full resumes additionally check the sensor-model version.
 
 **Windows RTX 4090** (single-line command works in PowerShell):
 
@@ -159,7 +159,7 @@ python export.py --checkpoint runs/rtx4090/best.npz --out runs/rtx4090/export/zu
 
 A replay only exists if that outcome occurs; choose `--pick any` when unsure.
 Keep the same checkpoint, simulator version and randomization settings. The
-header is just inference, not firmware. Calibrate the real sensors/encoders
+header is just inference, not firmware. Calibrate the real sensors
 and motors and implement safety control before deployment to your Zumo 32U4.
 
 ## 6. GitHub Actions
@@ -194,8 +194,11 @@ the architecture and rewards.
 
 ## Files and data
 
-- policies/seed.npz — untrained deterministic 13-input actor; see its provenance.
-- models/sumo.xml — MuJoCo physical plant.
+- policies/seed.npz — untrained deterministic 11-input actor; see its provenance.
+- policies/trained.npz — trained 11 → 16 → 16 → 2 actor; see [policies/README.md](policies/README.md).
+- ring_markings.json — brown starting lines and black border text. Edit it, then run `python scripts/build_ring.py` and rebuild the browser lab (`cd web && npm ci && npm run build`).
+- ring.py — what the floor sensors read on that ring; web/src/ring.js is the browser copy.
+- models/sumo.xml — MuJoCo physical plant; models/ring.png is its ring picture, made by scripts/build_ring.py.
 - environment.py — observation, motor mapping, reward, terminal conditions.
 - ppo.py / gpu_ppo.py — deterministic actor and PPO/GAE.
 - curriculum.py / sim_pool.py — opponent stages and physics worker processes.
@@ -229,9 +232,21 @@ static site. See [Browser and Mac M3 lab guide](docs/BROWSER_LAB.md).
   independently tested. A validation snapshot is not proof of target wins.
 
 **Match rule update:** 2:30 maximum (150 simulated seconds, 1,500 control
-steps). Ring-outs terminate early; timeout is a draw. The browser Reward
+steps). Ring-outs terminate early; see [match rules](#match-rules) for timeouts. The browser Reward
 monitor records the actual reward and signed components every displayed-arena
 step, with cumulative return, step inspection and CSV download. Retrain and
 independently evaluate prior actors under the new horizon; previous 20-second
 validation records are not comparable. Legacy JSON preserves the actor only
 for this horizon change; native old checkpoints must be warm-started via NPZ.
+
+## Match rules
+
+Each match picks one weight category at random: the learner is heavier, equal or lighter than its opponent. The weights differ by 5–30% (`WEIGHT_DIFFERENCE` in `environment.py` and `web/src/match.js`), and grip grows with weight, so the heavier robot usually wins a straight shove.
+
+| Learner | Pushes opponent out | Time runs out (150 s) |
+|---|---|---|
+| Heavier (+1) | win | loss |
+| Equal (0) | win | draw |
+| Lighter (−1) | win | win |
+
+The time penalty does not apply to the lighter robot, because time is on its side. All three categories share one actor and one reward function.

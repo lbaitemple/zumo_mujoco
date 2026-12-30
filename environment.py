@@ -4,16 +4,21 @@ import math
 import numpy as np
 import mujoco
 from proximity import proximity, OBS_DIM, SENSOR_VERSION
+from ring import RADIUS, EDGE, LINES, floor_brightness
 from reward_config import resolve_reward
 
 MODEL=Path(__file__).resolve().parent/"models"/"sumo.xml"
-RADIUS=.50
-EDGE=.445
 DT=.1
 MATCH_SECONDS=150
 HORIZON=round(MATCH_SECONDS/DT)
+# Heavier robot minus lighter robot, as a fraction of the base weight. Drawn per
+# match. web/src/match.js holds the browser copy.
+WEIGHT_DIFFERENCE=(.05,.30)
 HALF_TRACK=.0425
 MAX_SPEED=.30
+# N per m/s of track speed error. Strong enough that grip, not the motor, limits a
+# shove, as on a real Zumo. A weaker motor would hide any weight advantage.
+MOTOR_GAIN=8.
 # Robot frame x forward, y left.
 FLOOR=np.array([[.050,.035],[.053,0.],[.050,-.035]])
 
@@ -35,17 +40,22 @@ class Sumo:
         self.gains=np.ones((2,2))
         self.traction=np.ones(2)
         self.latency=np.zeros(2,dtype=int)
+        self.base_mass=self.model.body_mass[self.ids].copy()
+        self.base_inertia=self.model.body_inertia[self.ids].copy()
+        self.weight=np.zeros(2,dtype=int);self.weight_ratio=np.ones(2)
+        self.brown=float(np.mean(LINES["brightness_range"]))
         self.prev_actions=np.zeros((2,2))
         self.last_applied=np.zeros((2,2))
         self.t=0; self.ended=False
         self.reset()
 
-    def reset(self,easy=False):
+    def reset(self,easy=False,weight=None):
+        """weight: robot A compared with B, +1 heavier, 0 equal, -1 lighter, None random."""
         mujoco.mj_resetData(self.model,self.data)
         direction=self.rng.uniform(-np.pi,np.pi)
         vec=np.array([np.cos(direction),np.sin(direction)])
         pos=np.array([vec*self.rng.uniform(.14,.22),-vec*self.rng.uniform(.14,.22)])
-        spread=.18 if easy else 1.2
+        spread=.18 if easy else np.pi
         yaw=np.array([direction+np.pi,direction])+self.rng.uniform(-spread,spread,2)
         self.data.qpos[self.qidx[:,:2]]=pos-self.base
         self.data.qpos[self.qidx[:,2]]=yaw
@@ -54,6 +64,15 @@ class Sumo:
         self.gains=self.rng.uniform(.85,1.15,(2,2)) if self.randomize else np.ones((2,2))
         self.traction=self.rng.uniform(.8,1.2,2) if self.randomize else np.ones(2)
         self.latency=(self.rng.random(2)<.12).astype(int) if self.randomize else np.zeros(2,dtype=int)
+        # How bright brown looks to an IR floor sensor varies with paint and light.
+        self.brown=self.rng.uniform(*LINES["brightness_range"]) if self.randomize else float(np.mean(LINES["brightness_range"]))
+        category=int(self.rng.integers(-1,2)) if self.randomize else 0
+        difference=self.rng.uniform(*WEIGHT_DIFFERENCE) if self.randomize else float(np.mean(WEIGHT_DIFFERENCE))
+        if weight is not None:category=int(weight)
+        self.weight=np.array([category,-category])
+        self.weight_ratio=1+self.weight*difference/2
+        self.model.body_mass[self.ids]=self.base_mass*self.weight_ratio
+        self.model.body_inertia[self.ids]=self.base_inertia*self.weight_ratio[:,None]
         mujoco.mj_forward(self.model,self.data)
         return self.observations()
 
@@ -65,9 +84,8 @@ class Sumo:
         for x,y,a in poses:
             c,s=math.cos(a),math.sin(a)
             xy=FLOOR@np.array([[c,s],[-s,c]])+np.array([x,y])
-            rad=np.linalg.norm(xy,axis=1)
-            # Soft reflectance transition around white boundary, 1=white.
-            allfloor.append(np.clip((rad-EDGE+.003)/.006,0,1))
+            # 1=white border, 0=black surface; includes border text and start lines.
+            allfloor.append(floor_brightness(xy,self.brown))
         return np.array(allfloor)
 
     def observations(self):
@@ -77,10 +95,8 @@ class Sumo:
         if self.randomize:
             # Floor analog noise; IR counts use six discrete brightness levels.
             obs[:,:3]=np.clip(obs[:,:3]+self.rng.normal(0.,.015,(2,3)),0,1)
-        v=self.data.qvel[self.vidx]; yaw=poses[:,2]
-        fwd=v[:,0]*np.cos(yaw)+v[:,1]*np.sin(yaw)
-        speeds=np.column_stack((fwd-HALF_TRACK*v[:,2],fwd+HALF_TRACK*v[:,2]))
-        obs=np.concatenate((obs,np.clip(speeds/MAX_SPEED,-1,1),self.prev_actions),axis=1)
+        # The robot knows these two without a sensor: its clock and the button pressed.
+        obs=np.column_stack((obs,np.full(2,1-self.t/HORIZON),self.weight))
         return obs.astype(np.float32)
 
     def global_observation(self,i,obs):
@@ -116,8 +132,8 @@ class Sumo:
             target=MAX_SPEED*actions[i]*self.gains[i]
             # Velocity-dependent motor traction and lateral scrub; ground
             # locomotion approximation (contacts between chassis use MuJoCo).
-            tr=self.traction[i]
-            forces=np.clip(3.2*(target-track_v),-1.1*tr,1.1*tr)
+            tr=self.traction[i]*self.weight_ratio[i]  # grip grows with weight
+            forces=np.clip(MOTOR_GAIN*(target-track_v),-1.1*tr,1.1*tr)
             thrust=float(np.sum(forces))
             sideways=float(np.clip(-4.0*side,-1.6*tr,1.6*tr))
             torque=HALF_TRACK*(forces[1]-forces[0])
@@ -144,7 +160,10 @@ class Sumo:
             if np.any(exits):break
         mujoco.mj_forward(self.model,self.data)
         new=self.poses(); self.t+=1
-        self.ended=bool(np.any(exits) or self.t>=HORIZON)
+        timeout=bool(not np.any(exits) and self.t>=HORIZON)
+        self.ended=bool(np.any(exits) or timeout)
+        # Only the lighter robot wins on time. Equal weights draw.
+        if timeout and self.weight[0]:winner=0 if self.weight[0]<0 else 1
         if np.any(exits):
             if exits[0]!=exits[1]: winner=1 if exits[0] else 0
             if self.reward_version=="v2":
@@ -156,22 +175,25 @@ class Sumo:
                 rewards=np.array([15.,-15.] if winner==0 else [-15.,15.] if winner==1 else [-3.,-3.])
         else:
             if self.reward_version=="v2":
-                rewards=self.shaping_v2(old,new,applied,contact,self.reward_weights)
-                if self.ended:rewards-=self.reward_weights["draw_penalty"]
+                rewards=self.shaping_v2(old,new,applied,contact,self.reward_weights,self.weight)
+                if timeout:
+                    w=self.reward_weights
+                    rewards+=np.array([-w["draw_penalty"] if winner is None else w["win_bonus"] if winner==i else -w["loss_penalty"] for i in range(2)])
             else:
                 rewards=self.shaping(old,new,applied,contact)
-                if self.ended:rewards-=3.
-        return self.observations(),rewards.astype(np.float32),self.ended,{"winner":winner,"contact":contact,"draw":self.ended and winner is None,"applied":applied.copy()}
+                if timeout:rewards+=np.array([-3. if winner is None else 15. if winner==i else -15. for i in range(2)])
+        return self.observations(),rewards.astype(np.float32),self.ended,{"winner":winner,"contact":contact,"draw":self.ended and winner is None,"timeout":timeout,"weight":self.weight.copy(),"applied":applied.copy()}
 
     @staticmethod
-    def shaping_v2(old,new,actions,contact,reward_weights=None):
+    def shaping_v2(old,new,actions,contact,reward_weights=None,weight=(0,0)):
         w=resolve_reward(reward_weights)
         # Signed progress avoids repeated out-and-back reward harvesting.
         r0=np.linalg.norm(old[:,:2],axis=1)
         r1=np.linalg.norm(new[:,:2],axis=1)
         d0=np.linalg.norm(old[1,:2]-old[0,:2])
         d1=np.linalg.norm(new[1,:2]-new[0,:2])
-        rewards=np.full(2,-w["time_penalty"])
+        # Time is on the lighter robot's side, so waiting costs it nothing.
+        rewards=np.array([0. if weight[i]<0 else -w["time_penalty"] for i in range(2)])
         for i in range(2):
             j=1-i
             def facing(p):

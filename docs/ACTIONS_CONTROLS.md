@@ -39,7 +39,7 @@ All configurable fields are positive/nonnegative magnitudes; penalty fields are 
 |---|---:|---|
 | win_bonus | 20 | Reward winning ring-out |
 | loss_penalty | 20 | Penalty losing ring-out |
-| draw_penalty | 5 | Penalty for simultaneous exit or time-limit draw |
+| draw_penalty | 5 | Penalty for simultaneous exit, or time limit with equal weights |
 | time_penalty | 0.025 | Penalty per nonterminal control step |
 | heading | 0.35 | Reward change in facing alignment |
 | approach | 3 | Signed distance progress toward opponent |
@@ -50,7 +50,7 @@ All configurable fields are positive/nonnegative magnitudes; penalty fields are 
 | turn_penalty | 0.008 | Penalty on motor differential |
 | stall_penalty | 0 | Additional penalty for forward contact with opponent radial progress < 1 mm per control step |
 
-Terminal win/loss rewards are independent of shaping. A timeout includes the final shaped step minus draw_penalty. Win/loss/draw definitions, robot geometry, motor model, boundary safety shield, and arena size are unchanged by reward edits. This release sets the match limit to 150 simulated seconds. The evaluator selects a winner from physical match outcomes, not accumulated reward. These knobs cannot relabel a draw as a win.
+Terminal win/loss rewards are independent of shaping. A timeout adds win_bonus for the lighter robot, minus loss_penalty for the heavier one, or minus draw_penalty for equal weights. Win/loss/draw definitions, robot geometry, motor model, boundary safety shield, and arena size are unchanged by reward edits. This release sets the match limit to 150 simulated seconds. The evaluator selects a winner from physical match outcomes, not accumulated reward. These knobs cannot relabel a draw as a win.
 
 ## Continue from the previous training run
 

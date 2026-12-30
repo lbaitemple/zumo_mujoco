@@ -1,6 +1,6 @@
 """Replay a selected actual held-out evaluation match (not a cherry-picked rate)."""
 from pathlib import Path
-import argparse,csv,json,time
+import argparse,base64,csv,json,time
 import numpy as np
 from environment import Sumo,opponent_action,DT
 from ppo import Actor
@@ -50,8 +50,9 @@ def main():
                 time.sleep(max(0,DT-(time.monotonic()-start)))
     if frames:
         template=(ROOT/"replay_template.html").read_text()
+        ring="data:image/png;base64,"+base64.b64encode((ROOT/"models/ring.png").read_bytes()).decode()
         a.out.parent.mkdir(parents=True,exist_ok=True)
-        a.out.write_text(template.replace("__FRAMES__",json.dumps(frames)).replace("__OUTCOME__",json.dumps(outcome)))
+        a.out.write_text(template.replace("__RING__",ring).replace("__FRAMES__",json.dumps(frames)).replace("__OUTCOME__",json.dumps(outcome)))
     print(f"Seed {seed}, learner {'A' if side==0 else 'B'}, opponent {mode}, {outcome}",flush=True)
     if actual is not None and actual!=row["result"]:raise SystemExit("Replay differs from CSV: check actor/opponent checkpoint, randomization, MuJoCo version/device differences.")
 if __name__=="__main__":main()
