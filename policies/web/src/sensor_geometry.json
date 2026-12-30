@@ -1,0 +1,20 @@
+{
+  "version": "zumo32u4-ir9-v1",
+  "range_m": 0.35,
+  "near_field_m": 0.055,
+  "brightness_levels": 6,
+  "receiver_half_angle_deg": 35,
+  "emitters": [
+    {"name":"front_left","group":0,"x":0.054,"y":0.029,"angle_deg":0,"half_angle_deg":25},
+    {"name":"middle_left","group":0,"x":0.0,"y":0.049,"angle_deg":90,"half_angle_deg":35},
+    {"name":"front_right","group":1,"x":0.054,"y":-0.029,"angle_deg":0,"half_angle_deg":25},
+    {"name":"middle_right","group":1,"x":0.0,"y":-0.049,"angle_deg":-90,"half_angle_deg":35}
+  ],
+  "receivers": [
+    {"name":"left","x":0.049,"y":0.048,"angle_deg":90},
+    {"name":"front","x":0.054,"y":0.0,"angle_deg":0},
+    {"name":"right","x":0.049,"y":-0.048,"angle_deg":-90}
+  ],
+  "target_bounds_m": [-0.044,0.052,-0.046,0.046],
+  "observation_order": ["floor_left","floor_center","floor_right","ir_left_rx_left_tx","ir_left_rx_right_tx","ir_front_rx_left_tx","ir_front_rx_right_tx","ir_right_rx_left_tx","ir_right_rx_right_tx"]
+}
