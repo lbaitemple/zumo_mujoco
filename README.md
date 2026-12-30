@@ -1,4 +1,6 @@
-> **Dashboard v4:** browser training requires three consecutive 500-match passes on a frozen actor, default 90%. Training auto-continues after failures. See [qualification and update guide](docs/QUALIFICATION_V4.md).
+> **Dashboard v5 (IR13):** 13 actor inputs and corrected four-emitter / three-receiver proximity geometry. Older 6/10-input checkpoints are incompatible. See [IR13 sensor guide](docs/IR13_SENSOR_MODEL.md).
+
+> **Dashboard qualification:** browser training requires three consecutive 500-match passes on a frozen actor, default 90%. Training auto-continues after failures. See [qualification and update guide](docs/QUALIFICATION_V4.md).
 
 # Browser-first Zumo Training Lab
 
@@ -20,8 +22,8 @@ motor/sensor calibration and hardware safety still need validation.
 | Component | Design |
 |---|---|
 | Simulator | MuJoCo rigid-body chassis contacts, CPU workers |
-| Actor | 10 → 32 → 32 → 2 by default; continuous left/right motor commands |
-| Critic | 24 → 64 → 64 → 1, centralized privileged state |
+| Actor | 13 → 32 → 32 → 2 by default; continuous left/right motor commands |
+| Critic | 27 → 64 → 64 → 1, centralized privileged state |
 | Training | PyTorch PPO, curriculum, frozen historical opponent pool |
 | Devices | NVIDIA CUDA, CPU, experimental Apple Metal/MPS |
 | Evaluation | deterministic actor; independent seeds; wins/losses/draws |
@@ -85,11 +87,7 @@ Open the HTML file in your browser, or omit `--headless` on supported viewers.
 
 ## 3. Fine-tune PPO
 
-Use the included seed or replace it with **your own actual previous best.npz**
-(e.g. from the earlier RTX 4090 V2 or a compatible Mac checkpoint). If the
-checkpoint has 6 or 10 input features, two hidden layers and two outputs in
-the V1/V2 NPZ format, the trainer can reuse and widen the actor. It will reject
-incompatible shapes or shrinking.
+Use the new deterministic untrained IR13 seed, or import a compatible **13-input** actor trained with this sensor model. Previous 6/10-input checkpoints have different feature semantics and are rejected. The trainer can widen hidden layers of an IR13 actor but cannot shrink them. Native full resumes additionally check the sensor-model version.
 
 **Windows RTX 4090** (single-line command works in PowerShell):
 
@@ -196,7 +194,7 @@ the architecture and rewards.
 
 ## Files and data
 
-- policies/seed.npz — small example actor; see its provenance.
+- policies/seed.npz — untrained deterministic 13-input actor; see its provenance.
 - models/sumo.xml — MuJoCo physical plant.
 - environment.py — observation, motor mapping, reward, terminal conditions.
 - ppo.py / gpu_ppo.py — deterministic actor and PPO/GAE.

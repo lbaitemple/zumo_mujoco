@@ -1,15 +1,15 @@
 # Zumo Physical AI — Short student lecture / hands-on commands
 
-**Goal:** understand policy learning and compare a pre-trained seed actor to a
+**Goal:** understand policy learning and compare an untrained seed actor to a
 new PPO policy. This is a classroom MuJoCo sumo lab; high win rate takes extra
 training and is not promised for a short lab.
 
 ## Lecture: state, action, reward, policy
 
-- State observed by actor: three floor sensors, three IR proximity values,
+- State observed by actor: three floor sensors, six IR brightness counts (3 receivers × 2 LED groups),
   two idealized track speed estimates, two previous motor commands.
 - Action: two continuous normalized motor commands in [-1, 1].
-- Actor: 10–32–32–2. Critic: centralized 24–64–64–1. The critic helps PPO
+- Actor: 13–32–32–2. Critic: centralized 27–64–64–1. The critic helps PPO
   estimate future returns; it is not deployed to the robot.
 - Reward: +20 win, -20 loss, -5 draw (timeout includes final shaped step),
   signed approach/heading/pushing progress, boundary and idle penalties.

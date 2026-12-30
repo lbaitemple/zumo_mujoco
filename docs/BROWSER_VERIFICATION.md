@@ -1,3 +1,5 @@
+> Historical pre-IR13 verification below. These results use the old sensor geometry; they do not validate the IR13 actor. New test commands: see [IR13 sensor guide](IR13_SENSOR_MODEL.md).
+
 # Browser verification
 Build completed with Vite. Local Chromium served the actual static site and
 loaded the packaged MuJoCo 4.2.0 WASM and seed. CPU smoke:

@@ -182,15 +182,15 @@ firmware or quantization.
 ## Observation and architecture
 
 - 0–2: floor reflectance L/C/R (0 dark, 1 boundary)
-- 3–5: simulated opponent proximity L/F/R (0 none, 1 near)
-- 6–7: track speed estimates L/R from rigid-body velocities, normalised by
+- 3–8: six IR brightness counts divided by six, in receiver order L/F/R and transmitter group order L/R. See [sensor model](IR13_SENSOR_MODEL.md).
+- 9–10: track speed estimates L/R from rigid-body velocities, normalised by
   MAX_SPEED=.30 m/s and clipped to [-1,1] (idealized encoders).
-- 8–9: previous commanded motors L/R, [-1,1], before safety override/delay.
-- Actor: 10 → 32 → 32 → 2, tanh hidden and bounded continuous output.
-  Optional six inputs and configurable hidden width. During PPO the actor
+- 11–12: previous commanded motors L/R, [-1,1], before safety override/delay.
+- Actor: 13 → 32 → 32 → 2, tanh hidden and bounded continuous output.
+  Configurable hidden width; 13 inputs are required. During PPO the actor
   samples a Gaussian latent action, followed by tanh. Evaluation uses tanh
   of the mean, with no stochastic exploration.
-- Critic: 24 → 64 → 64 → 1 for 10 inputs. Includes privileged two-robot
+- Critic: 27 → 64 → 64 → 1 for 13 inputs. Includes privileged two-robot
   pose/velocity state, not required during deployment.
 - Default control tick 0.10 s, MuJoCo integrator tick 0.005 s, match time limit
   1,500 ticks (150 simulated seconds). Observation/actuation randomization

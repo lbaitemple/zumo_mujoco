@@ -3,6 +3,7 @@ from pathlib import Path
 import argparse,json
 import numpy as np
 from ppo import Actor
+from proximity import OBS_ORDER, SENSOR_VERSION
 
 def cpp_float(v):
     s=format(float(v),".9g")
@@ -11,8 +12,9 @@ def cpp_float(v):
 
 def export(path,out):
     actor=Actor.load(path);p=actor.net.p;ni,h1,h2,no=actor.net.dims
-    rows=["// Generated deterministic PPO actor. Floor L/C/R and IR L/F/R in [0,1].",
-          "// 10-input model adds normalized track speeds L/R and previous commands L/R in [-1,1].",
+    rows=["// Generated deterministic PPO actor. First nine inputs: floor L/C/R and six RX/TX IR counts in [0,1].",
+          "// Inputs 9–12: normalized track speeds L/R and previous commands L/R in [-1,1].",
+          "// Observation order: "+", ".join(OBS_ORDER),
           "// Continuous motor outputs [-1,1]. Calibrate sensors, safety shield and timing separately.",
           "#pragma once","#include <stdint.h>","#include <math.h>",
           "#ifdef __AVR__","#include <avr/pgmspace.h>",
@@ -35,8 +37,9 @@ def export(path,out):
              f"inline void zumo_actor(const float obs[{ni}], float out[2]) {{zumo_rl::actor(obs,out);}}"]
     out.parent.mkdir(parents=True,exist_ok=True);out.write_text("\n".join(rows)+"\n")
     rng=np.random.default_rng(123);x=rng.uniform(0,1,(8,ni)).astype(np.float32)
-    if ni==10:x[:,6:]=rng.uniform(-1,1,(8,4))
-    (out.parent/"actor_test_vectors.json").write_text(json.dumps({"dims":actor.net.dims,"inputs":x.tolist(),"outputs":actor.act(x).tolist()},indent=2))
+    x[:,3:9]=rng.integers(0,7,(8,6))/6
+    x[:,9:]=rng.uniform(-1,1,(8,4))
+    (out.parent/"actor_test_vectors.json").write_text(json.dumps({"dims":actor.net.dims,"sensor_version":SENSOR_VERSION,"observation_order":OBS_ORDER,"inputs":x.tolist(),"outputs":actor.act(x).tolist()},indent=2))
     print("Exported",out,"parameters",sum(v.size for v in p.values()),"bytes",sum(v.nbytes for v in p.values()))
 
 if __name__=="__main__":

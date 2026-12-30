@@ -3,6 +3,7 @@ from pathlib import Path
 import math
 import numpy as np
 import mujoco
+from proximity import proximity, OBS_DIM, SENSOR_VERSION
 from reward_config import resolve_reward
 
 MODEL=Path(__file__).resolve().parent/"models"/"sumo.xml"
@@ -15,9 +16,6 @@ HALF_TRACK=.0425
 MAX_SPEED=.30
 # Robot frame x forward, y left.
 FLOOR=np.array([[.050,.035],[.053,0.],[.050,-.035]])
-IR=((.041,.036,math.radians(65)),(.053,0.,0.),(.041,-.036,math.radians(-65)))
-GROUP=np.array([0,1,0,0,0,0],dtype=np.uint8)
-OFFSETS=np.deg2rad([-20.,0.,20.])
 
 class Sumo:
     def __init__(self,seed=0,randomize=True,extended=False,reward_version="v2",reward_weights=None):
@@ -74,29 +72,15 @@ class Sumo:
 
     def observations(self):
         poses=self.poses()
-        obs=np.zeros((2,6))
-        obs[:,:3]=self.raw_floor(poses)
-        gid=np.zeros(1,dtype=np.int32)
-        for i,(x,y,a) in enumerate(poses):
-            c,s=math.cos(a),math.sin(a)
-            for j,(dx,dy,ang) in enumerate(IR):
-                origin=np.array([x+dx*c-dy*s,y+dx*s+dy*c,.025])
-                strength=0.
-                for off in OFFSETS:
-                    angle=a+ang+off
-                    vec=np.array([math.cos(angle),math.sin(angle),0.])
-                    distance=mujoco.mj_ray(self.model,self.data,origin,vec,GROUP,False,self.ids[i],gid)
-                    if distance>=0 and int(gid[0])>=0 and self.geom_owners[int(gid[0])]==self.ids[1-i]:
-                        strength=max(strength,max(0.,1.-distance/.30))
-                obs[i,3+j]=strength
+        obs=np.column_stack((self.raw_floor(poses),
+                             np.stack([proximity(poses[i],poses[1-i]) for i in range(2)])))
         if self.randomize:
-            # Independently noisy normalized sensor model; not an optical calibration.
-            obs=np.clip(obs+self.rng.normal(0.,.015,obs.shape),0.,1.)
-        if self.extended:
-            v=self.data.qvel[self.vidx]; yaw=poses[:,2]
-            fwd=v[:,0]*np.cos(yaw)+v[:,1]*np.sin(yaw)
-            speeds=np.column_stack((fwd-HALF_TRACK*v[:,2],fwd+HALF_TRACK*v[:,2]))
-            obs=np.concatenate((obs,np.clip(speeds/MAX_SPEED,-1,1),self.prev_actions),axis=1)
+            # Floor analog noise; IR counts use six discrete brightness levels.
+            obs[:,:3]=np.clip(obs[:,:3]+self.rng.normal(0.,.015,(2,3)),0,1)
+        v=self.data.qvel[self.vidx]; yaw=poses[:,2]
+        fwd=v[:,0]*np.cos(yaw)+v[:,1]*np.sin(yaw)
+        speeds=np.column_stack((fwd-HALF_TRACK*v[:,2],fwd+HALF_TRACK*v[:,2]))
+        obs=np.concatenate((obs,np.clip(speeds/MAX_SPEED,-1,1),self.prev_actions),axis=1)
         return obs.astype(np.float32)
 
     def global_observation(self,i,obs):
@@ -227,7 +211,9 @@ class Sumo:
         return r
 
 def rule(obs):
-    l,c,r,pl,pf,pr=obs[:6]
+    l,c,r=obs[:3]
+    ll,lr,fl,fr,rl,rr=obs[3:9]
+    pl,pf,pr=max(ll,lr,fl),max(fl,fr),max(rl,rr,fr)
     if c>.60 or (l>.60 and r>.60):return np.array([-.65,-.65])
     if l>.60:return np.array([.5,-.4])
     if r>.60:return np.array([-.4,.5])

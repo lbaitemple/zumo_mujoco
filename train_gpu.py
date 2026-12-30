@@ -3,14 +3,14 @@ import argparse,csv,json,multiprocessing as mp,time,shutil
 from pathlib import Path
 import numpy as np
 from ppo import Actor,gae
-from environment import opponent_action,MATCH_SECONDS,DT,HORIZON
+from environment import opponent_action,MATCH_SECONDS,DT,HORIZON,SENSOR_VERSION
 from sim_pool import SimPool
 from evaluate_parallel import evaluate_parallel
 from curriculum import STAGES,DEFAULT_STAGES,stage_at,pick,easy_reset
 from reward_config import DEFAULT_REWARD,resolve_reward
 
 ROOT=Path(__file__).resolve().parent
-DEFAULTS=dict(obs=10,hidden=32,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
+DEFAULTS=dict(obs=13,hidden=32,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
               epochs=6,lr=1e-4,critic_lr=3e-4,entropy=.005,phase="target",
               stage_steps=list(DEFAULT_STAGES),target_opponent="random",target_mix=.85,
               target_win_rate=.90,validation_trials=100,validation_seed=90000,
@@ -28,7 +28,7 @@ def main():
     group.add_argument("--resume",type=Path,help="restore complete PPO training checkpoint (.pt); same config")
     for key in ("hidden","seed","envs","workers","rollout","minibatch","epochs","validation_trials","validation_seed","validation_every","checkpoint_every"):
         p.add_argument("--"+key.replace("_","-"),type=int)
-    p.add_argument("--obs",type=int,choices=(6,10))
+    p.add_argument("--obs",type=int,choices=(13,))
     for key in ("lr","critic_lr","entropy","target_mix","target_win_rate"):
         p.add_argument("--"+key.replace("_","-"),type=float)
     p.add_argument("--phase",choices=("auto","target",*STAGES))
@@ -44,8 +44,9 @@ def main():
         # Only tensors and primitive metadata are needed; do not unpickle arbitrary objects.
         ck=torch.load(a.resume,map_location="cpu",weights_only=True)
         if ck.get("format")!="zumo-v2-1":p.error("not a V2 training checkpoint; use --init for NPZ actors")
+        if ck.get("sensor_version")!=SENSOR_VERSION:p.error("incompatible sensor geometry; train a new 13-input actor")
         if ck.get("match_seconds")!=MATCH_SECONDS or ck.get("control_dt")!=DT:p.error("checkpoint was trained for a different match duration; initialize from its .npz actor using --init and evaluate again")
-    config={"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON}
+    config={"sensor_version":SENSOR_VERSION,"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON}
     for k,v in DEFAULTS.items():
         entered=getattr(a,k)
         saved=ck["config"].get(k,v) if ck else v
@@ -130,7 +131,7 @@ def main():
     tf,tw=log_file("training.csv",train_header)
     vf,vw=log_file("validation.csv",val_header)
     def snapshot(path):
-        d=dict(format="zumo-v2-1",match_seconds=MATCH_SECONDS,control_dt=DT,config=config,steps=total,update=update,
+        d=dict(format="zumo-v2-1",sensor_version=SENSOR_VERSION,match_seconds=MATCH_SECONDS,control_dt=DT,config=config,steps=total,update=update,
                actor=ag.actor.state_dict(),critic=ag.critic.state_dict(),
                actor_optimizer=ag.aopt.state_dict(),critic_optimizer=ag.copt.state_dict(),
                actor_npz=pack(ag.actor.numpy_actor()),pool=[pack(x) for x in pool],
@@ -175,7 +176,7 @@ def main():
         if not (a.stop_at_target and target_met):
             # Distinct seeds on resumed calls; exact MuJoCo state is not checkpointed.
             simseed=a.seed*1000+update*100003
-            with SimPool(a.envs,a.workers,simseed,not a.no_randomization,extended=a.obs==10,reward_version=a.reward,reward_weights=a.reward_weights) as sims:
+            with SimPool(a.envs,a.workers,simseed,not a.no_randomization,extended=True,reward_version=a.reward,reward_weights=a.reward_weights) as sims:
                 stage=current_stage(total)
                 sides=np.arange(a.envs)%2;indices=np.arange(a.envs)
                 opponents=[pick(stage,rng,pool,a.target_opponent,a.target_mix) for _ in sides]

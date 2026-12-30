@@ -17,7 +17,7 @@ def main():
     a=p.parse_args()
     if a.opponent=="policy" and not a.opponent_checkpoint:p.error("opponent-checkpoint required")
     actor=Actor.load(a.checkpoint);other=Actor.load(a.opponent_checkpoint) if a.opponent_checkpoint else None
-    env=Sumo(a.seed,False,extended=max(actor.net.dims[0],other.net.dims[0] if other else 6)==10);obs=env.reset();rng=np.random.default_rng(a.seed+1)
+    env=Sumo(a.seed,False,extended=True);obs=env.reset();rng=np.random.default_rng(a.seed+1)
     frames=[];outcome="stopped"
     def tick():
         nonlocal obs,outcome

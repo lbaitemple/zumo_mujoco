@@ -38,18 +38,18 @@ def logprob(mu,logstd,z):
     return (-.5*(((z-mu)*np.exp(-logstd))**2+2*logstd+LOG2PI)).sum(axis=-1)
 
 class Actor:
-    def __init__(self,rng=None,dims=(6,16,16,2)):
+    def __init__(self,rng=None,dims=(13,32,32,2)):
         rng=np.random.default_rng() if rng is None else rng
-        if len(dims)!=4 or dims[0] not in (6,10) or dims[-1]!=2 or min(dims)<1:
-            raise ValueError("actor needs 6 or 10 inputs, two hidden layers, two outputs")
+        if len(dims)!=4 or dims[0] != 13 or dims[-1]!=2 or min(dims)<1:
+            raise ValueError("actor requires 13 inputs (Zumo 32U4 IR model); legacy 6/10-input policies are incompatible")
         self.net=MLP(dims,rng,actor=True)
         self.logstd=np.full(2,-.60,np.float32)
     def sample(self,x,rng):
-        mu=self.net.forward(x[..., :self.net.dims[0]])
+        mu=self.net.forward(x)
         z=mu+np.exp(self.logstd)*rng.standard_normal(mu.shape).astype(np.float32)
         return np.tanh(z),z,logprob(mu,self.logstd,z)
     def act(self,x):
-        return np.tanh(self.net.forward(np.asarray(x)[..., :self.net.dims[0]]))
+        return np.tanh(self.net.forward(np.asarray(x)))
     def clone(self):
         a=Actor(np.random.default_rng(0),self.net.dims);a.net=self.net.clone();a.logstd=self.logstd.copy();return a
     def params(self):return {**self.net.p,"logstd":self.logstd}

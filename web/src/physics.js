@@ -1,6 +1,7 @@
 import loadMujoco from '@mujoco/mujoco';
 import wasmURL from '@mujoco/mujoco/mujoco.wasm?url';
 import xml from './sumo.xml?raw';
+import {proximity} from './proximity.js';
 const TAU=2*Math.PI, R=.50, EDGE=.445, MAX=.30, HALF=.0425;
 import {HORIZON} from "./match.js";
 export {CONTROL_DT,MATCH_SECONDS,HORIZON} from "./match.js";
@@ -18,8 +19,6 @@ export async function initPhysics(){
   return {m,model};
 }
 const floorOffsets=[[.050,.035],[.053,0],[.050,-.035]];
-const ir=[[.041,.036,65],[.053,0,0],[.041,-.036,-65]];
-const RAD=Math.PI/180;
 const radius=p=>Math.hypot(p[0],p[1]);
 const dist=p=>Math.hypot(p[1][0]-p[0][0],p[1][1]-p[0][1]);
 const mean=a=>(a[0]+a[1])*.5;
@@ -27,7 +26,7 @@ const floor=(p)=>floorOffsets.map(([dx,dy])=>clip((Math.hypot(p[0]+dx*Math.cos(p
 function shield(a,f){a=a.map(x=>clip(x,-1,1));return Math.max(...f)>.65&&mean(a)>0?[-.45,-.45]:a}
 export function opponent(mode,o,rng,actorFn){
  if(mode==='idle')return [0,0];if(mode==='forward')return [.8,.8];if(mode==='random')return [rng.uniform(-1,1),rng.uniform(-1,1)];if(mode==='policy')return actorFn(o);
- const [l,c,r,pl,pf,pr]=o;
+ const [l,c,r,ll,lr,fl,fr,rl,rr]=o,pl=Math.max(ll,lr,fl),pf=Math.max(fl,fr),pr=Math.max(rl,rr,fr);
  if(c>.60||(l>.60&&r>.60))return [-.65,-.65];if(l>.60)return [.5,-.4];if(r>.60)return [-.4,.5];
  if(Math.max(pl,pf,pr)<.04)return [.35,-.35];const diff=clip(pl-pr,-1,1),v=.25+.7*pf;return [clip(v-.7*diff,-1,1),clip(v+.7*diff,-1,1)]
 }
@@ -60,18 +59,11 @@ export class Arena{
  poses(){const q=this.d.qpos;return [0,1].map(i=>[q[this.q[i][0]]+this.base[i][0],q[this.q[i][1]]+this.base[i][1],q[this.q[i][2]]])}
  velocities(){const q=this.d.qvel;return [0,1].map(i=>this.v[i].map(j=>q[j]))}
  observe(){
-  const poses=this.poses(),v=this.velocities(),gb=this.model.geom_bodyid;
+  const poses=this.poses(),v=this.velocities();
   return poses.map(([x,y,a],i)=>{
-   const c=Math.cos(a),s=Math.sin(a),flo=floor(poses[i]),prox=ir.map(([dx,dy,deg])=>{
-    let best=0;const origin=[x+dx*c-dy*s,y+dx*s+dy*c,.025];
-    for(const off of [-20,0,20]){
-     const ang=a+(deg+off)*RAD, ray=this.m.mj_ray(this.model,this.d,origin,[Math.cos(ang),Math.sin(ang),0],[0,1,0,0,0,0],false,this.ids[i],this.gid,this.normal);
-     const geom=this.gid.GetView()[0];if(ray>=0&&geom>=0&&gb[geom]===this.ids[1-i])best=Math.max(best,Math.max(0,1-ray/.30))
-    }
-    return best;
-   });
+   const c=Math.cos(a),s=Math.sin(a),flo=floor(poses[i]),prox=proximity(poses[i],poses[1-i]);
    const f=v[i][0]*c+v[i][1]*s, wz=v[i][2];
-   return [...flo,...prox].map(x=>this.randomize?clip(x+.015*this.rng.normal(),0,1):x).concat([clip((f-HALF*wz)/MAX,-1,1),clip((f+HALF*wz)/MAX,-1,1)],this.prev[i])
+   return flo.map(x=>this.randomize?clip(x+.015*this.rng.normal(),0,1):x).concat(prox,[clip((f-HALF*wz)/MAX,-1,1),clip((f+HALF*wz)/MAX,-1,1)],this.prev[i])
   })
  }
  global(i,obs,inDim){const ps=this.poses(),vs=this.velocities(),g=[];for(const j of [i,1-i]){const p=ps[j],v=vs[j];g.push(p[0]/R,p[1]/R,Math.cos(p[2]),Math.sin(p[2]),v[0]/MAX,v[1]/MAX,v[2]/6)}return g.map(x=>clip(x,-5,5)).concat(obs[i].slice(0,inDim))}

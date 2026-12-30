@@ -60,9 +60,7 @@ visible to everyone; do not commit private policies or training checkpoints.
 3. In the Finder file chooser, locate the policy on your Mac, such as:
    `artifacts/run_m3_v3/latest.npz`, `best.npz`, or `champion.npz`.
    Choose an actual existing file. No Git upload is needed.
-4. The lab validates the float32 arrays and architecture. A 6-input or 10-input
-   Zumo actor with two hidden layers and two continuous motor outputs is
-   supported. The message **Loaded: filename** confirms the successful import.
+4. The lab accepts 13-input IR13 actors with two hidden layers and two continuous outputs. Older 6/10-input policies use an incompatible geometry; train from the new bundled seed. The message **Loaded: filename** confirms a successful compatible import.
 5. A native NPZ restores actor weights only. Actor optimizer and critic start
    fresh. Native .pt is not supported in the browser. If you previously saved
    a browser JSON checkpoint, import that instead to restore the browser's

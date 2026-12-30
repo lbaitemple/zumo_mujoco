@@ -19,7 +19,7 @@ def main():
     x=torch.ones((2,2),device=a.device);assert float((x@x).sum().cpu())==8.
     env=Sumo(0,False,extended=True)
     obs,reward,done,info=env.step(np.zeros((2,2)))
-    assert obs.shape==(2,10) and np.isfinite(obs).all() and np.isfinite(reward).all()
+    assert obs.shape==(2,13) and np.isfinite(obs).all() and np.isfinite(reward).all()
     print("PASS: selected backend and MuJoCo physics")
 
 if __name__=="__main__":main()

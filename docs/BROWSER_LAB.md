@@ -49,11 +49,11 @@ to run locally.
    checkpoint is a continuation with a fresh optimizer and fresh qualification streak, not a bitwise resume.
    The site does not automatically persist files: download before closing. After any completed independent test, click Export tested policy (.zip) to save the exact tested actor, performance report, C++ header and Arduino inference self-test.
 
-Browser observation: three floor sensors, three simulated IR directions,
-two estimated track velocities, two previous commands. The bundled actor
-is 10 → 32 → 32 → 2 with tanh hidden layers and two continuous motor actions
-in [-1,1]. The critic observes 24 inputs including privileged robot pose
-and velocities. Six-input legacy actor archives can be loaded. Browser
+Browser observation: three floor sensors, six receiver/emitter-group IR counts,
+two estimated track velocities, two previous commands. The bundled untrained actor
+is 13 → 32 → 32 → 2 with tanh hidden layers and two continuous motor actions
+in [-1,1]. The critic observes 27 inputs including privileged robot pose
+and velocities. Older 6/10-input files are incompatible. See [IR13 geometry](IR13_SENSOR_MODEL.md). Browser
 NPZ support is for the Zumo format W0,b0,W1,b1,W2,b2,logstd, float32, row-major.
 NPZ does not store reward, critic or optimizer. The simulation is approximate:
 planar chassis model, randomized gain/traction/latency/observation noise,

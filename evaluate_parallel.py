@@ -11,7 +11,7 @@ ROOT=Path(__file__).resolve().parent
 
 def evaluate_parallel(actor,mode,trials,seed,envs=16,workers=4,other=None,randomize=True,reward_version="v2",reward_weights=None):
     N=min(trials,envs);results=[]
-    extended=max(actor.net.dims[0],other.net.dims[0] if other else 6)==10
+    extended=True
     with SimPool(N,min(workers,N),seed,randomize,extended=extended,reward_version=reward_version,reward_weights=reward_weights) as pool:
         for first in range(0,trials,N):
             n=min(N,trials-first);ids=np.arange(first,first+N)

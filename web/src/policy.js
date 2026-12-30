@@ -2,10 +2,11 @@ import {unzipSync,zipSync,strToU8} from 'fflate';
 import * as tf from '@tensorflow/tfjs';
 import '@tensorflow/tfjs-backend-webgpu';
 import {RNG,clip} from './physics.js';
+import {OBS_DIM} from './proximity.js';
 const keys=['W0','b0','W1','b1','W2','b2'];
 let nextId=0;
 const size=s=>s.reduce((a,b)=>a*b,1);
-const looks=(dims)=>[10,6].includes(dims[0])&&dims.length===4&&dims[3]===2&&dims.slice(1,3).every(n=>Number.isInteger(n)&&n>=1&&n<=128);
+const looks=(dims)=>dims[0]===OBS_DIM&&dims.length===4&&dims[3]===2&&dims.slice(1,3).every(n=>Number.isInteger(n)&&n>=1&&n<=128);
 function npy(bytes){
  if(bytes.length<10||bytes[0]!==147||new TextDecoder().decode(bytes.slice(1,6))!=='NUMPY')throw Error('Invalid NPY entry');
  const v=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),ver=bytes[6],off=ver===1?10:12,len=ver===1?v.getUint16(8,true):v.getUint32(8,true);
@@ -28,7 +29,7 @@ export function readNPZ(buffer){
  if(buffer.byteLength>4e6)throw Error('Actor NPZ exceeds 4 MB');
  const entries=unzipSync(new Uint8Array(buffer),{filter:file=>file.originalSize<=200100});
  const p={};for(const k of [...keys,'logstd']){if(!entries[k+'.npy'])throw Error('Missing actor array '+k);p[k]=npy(entries[k+'.npy'])}
- const dims=[p.W0.shape[0],p.W0.shape[1],p.W1.shape[1],p.W2.shape[1]];if(!looks(dims))throw Error('Expected supported 6/10-input actor, two hidden layers, two outputs');
+ const dims=[p.W0.shape[0],p.W0.shape[1],p.W1.shape[1],p.W2.shape[1]];if(!looks(dims))throw Error('Expected a 13-input Zumo 32U4 actor. Legacy 6/10-input policies use incompatible sensors.');
  for(let i=0;i<3;i++){if(p['W'+i].shape.join(',')!==[dims[i],dims[i+1]].join(',')||p['b'+i].shape.join(',')!==String(dims[i+1]))throw Error('Actor shape mismatch')}
  if(p.logstd.shape.join(',')!=='2')throw Error('Expected two log standard deviations');
  return {dims,p:Object.fromEntries(keys.map(k=>[k,p[k].data])),logstd:p.logstd.data}
@@ -51,6 +52,7 @@ export function fromJSON(obj,actor){
  return out
 }
 export function forward(net,x){
+ if(x.length!==net.dims[0])throw Error("Input dimension mismatch");
  let h=x;for(let i=0;i<3;i++){let b=net.dims[i+1],o=new Array(b),w=net.p['W'+i],bias=net.p['b'+i];for(let j=0;j<b;j++){let n=bias[j];for(let k=0;k<net.dims[i];k++)n+=h[k]*w[k*b+j];o[j]=i<2?Math.tanh(n):n}h=o}
  return h
 }

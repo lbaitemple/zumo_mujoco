@@ -11,7 +11,7 @@ export async function initPhysics(){return {}}
 export function opponent(){return [0,0]}
 export class Arena{
  constructor(core,seed){this.rng=new RNG(seed);this.reset()}
- reset(easy=false,seed=null){this.done=false;this.t=0;this.seed=seed;return this.obs=Array.from({length:2},()=>Array(10).fill(.2))}
+ reset(easy=false,seed=null){this.done=false;this.t=0;this.seed=seed;return this.obs=Array.from({length:2},()=>Array(13).fill(.2))}
  poses(){return [[0,0,0],[.2,0,3.14]]}
  global(i,obs,d){return Array(14+d).fill(.2)}
  step(applied,w){

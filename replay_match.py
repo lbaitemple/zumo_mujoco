@@ -22,7 +22,7 @@ def main():
     row=rows[a.index];seed=int(row["seed"]);side=int(row["side"]);mode=row["opponent"]
     if mode=="policy" and not a.opponent_checkpoint:p.error("same opponent checkpoint required")
     actor=Actor.load(a.checkpoint);other=Actor.load(a.opponent_checkpoint) if a.opponent_checkpoint else None
-    env=Sumo(seed,not a.no_randomization,extended=max(actor.net.dims[0],other.net.dims[0] if other else 6)==10)
+    env=Sumo(seed,not a.no_randomization,extended=True)
     env.rng=np.random.default_rng(seed)
     obs=env.reset();rng=np.random.default_rng(seed+1000000)
     frames=[];outcome="stopped";actual=None
