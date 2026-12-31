@@ -268,12 +268,16 @@ The other robot is the obstacle. Each try ("drill") puts it in a known place aro
 | 4 `right` | Standing 45–135° to the right | pushes it out within 30 s |
 | 5 `bump` | Starts right beside or behind it (60–180°), rams it three times, then stops | survives and pushes it out within 60 s |
 
-The learner moves on when it passes 85% of its last 100 tries in the current stage, or 75% in stage 5, where even a well-trained policy reaches only about 82%. 30% of tries repeat earlier stages, so it does not forget them. After stage 5 it practises all five. Weights, reward and network are the same as in full matches, with two differences:
+The learner moves on when its last 100 tries in the current stage reach the stage's pass mark. The marks start at 85%, or 75% in stage 5, where even a well-trained policy reaches only about 82%. **You can set each mark yourself**, also while training runs. 30% of tries repeat earlier stages, so the learner does not forget them.
+
+After stage 5 comes **main training**: every try is one of the five stages picked at random, or a full match against a random opponent. *Full matches* sets that share (50% to start; 0% means random stages only). The 500-match check during main training uses the same mix, and each card shows how its stage is doing now.
+
+Weights, reward and network are the same as in full matches, with two differences:
 
 - Alone in stage 1 there is nothing to approach or push, so those terms are zero and a small search reward pays for driving and for turning steadily one way.
 - A try that runs out of time is cut short, not lost. Training estimates what would have come next instead of giving a draw penalty.
 
-**In the browser:** choose **Train the five stages**. **Watch** on a card plays that stage. To test, set the opponent to *All five stages* or to one stage; the result lists each stage separately. When all five are passed, set the opponent to *Mixed* and train on for full matches.
+**In the browser:** choose **Train the five stages**. **Watch** on a card plays that stage. To test, set the opponent to *All five stages* or to one stage; the result lists each stage separately. *Browser checkpoint (.json)* keeps the pass marks and the progress.
 
 **In Python:**
 
@@ -283,7 +287,7 @@ python test.py --checkpoint runs/stages/latest.npz --opponent stages --trials 50
 python demo.py --checkpoint runs/stages/latest.npz --opponent bump
 ```
 
-`--phase left` trains one stage only. All settings are in `curriculum_stages.json`; copy it to `web/src/` and rebuild the site if you change it.
+`--pass-rate 0.8` sets one mark for all stages, `--pass-rate 0.85 0.85 0.85 0.85 0.7` one for each, and `--match-share 0.3` the share of full matches in main training. All three also work with `--resume`. `--phase left` trains one stage only. All other settings are in `curriculum_stages.json`; copy it to `web/src/` and rebuild the site if you change it.
 
 ### Does it help?
 

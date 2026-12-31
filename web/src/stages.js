@@ -26,22 +26,36 @@ export class Ram{
   return [clip(v-turn,-1,1),clip(v+turn,-1,1)]
  }
 }
-// Moves on once the learner passes enough of its last drills in the current stage.
+// Checks the pass marks (one per stage) and the share of full matches in main training.
+export function courseSettings(c={}){
+ const rates={};for(const s of STAGES){const v=Number(c.passRates?.[s.key]??passRate(s.key));if(!(v>=.05&&v<=1))throw Error('Pass mark must be between 5 and 100%');rates[s.key]=v}
+ const share=Number(c.matchShare??config.match_share);if(!(share>=0&&share<=1))throw Error('Full matches must be between 0 and 100%');
+ return {passRates:rates,matchShare:share}
+}
+const share=a=>a.length?a.filter(Boolean).length/a.length:0,add=(a,x)=>[...(a||[]),Boolean(x)].slice(-config.window);
+// Moves on once the learner passes enough of its last drills in the current stage. After the
+// last stage comes main training: every try is a random stage, or for matchShare of them a full match.
 export class StageCurriculum{
- constructor(saved={}){const i=Number(saved.index);this.index=Number.isInteger(i)?clip(i,0,STAGE_KEYS.length):0;this.recent=Array.isArray(saved.recent)?saved.recent.map(Boolean).slice(-config.window):[];this.passed=Array.isArray(saved.passed)?saved.passed.slice(0,this.index):[]}
+ constructor(saved={},settings=courseSettings()){
+  const i=Number(saved.index),list=a=>Array.isArray(a)?a.map(Boolean).slice(-config.window):[];
+  this.index=Number.isInteger(i)?clip(i,0,STAGE_KEYS.length):0;this.recent=list(saved.recent);this.passed=Array.isArray(saved.passed)?saved.passed.slice(0,this.index):[];
+  this.main=Object.fromEntries([...STAGE_KEYS,'match'].map(k=>[k,list(saved.main?.[k])]));this.settings=settings
+ }
  get finished(){return this.index>=STAGE_KEYS.length}
- get rate(){return this.recent.length?this.recent.filter(Boolean).length/this.recent.length:0}
+ get rate(){return share(this.recent)}
  pick(rng){
   const any=n=>STAGE_KEYS[Math.floor(rng.next()*n)];
-  if(this.finished)return any(STAGE_KEYS.length);
+  if(this.finished)return rng.next()<this.settings.matchShare?'match':any(STAGE_KEYS.length);
   return this.index&&rng.next()<config.review?any(this.index):STAGE_KEYS[this.index]
  }
  // True when this result completes the current stage.
  record(key,passed){
-  if(this.finished||key!==STAGE_KEYS[this.index])return false;
-  this.recent=[...this.recent,Boolean(passed)].slice(-config.window);
-  if(this.recent.length<config.window||this.rate<passRate(key))return false;
+  if(this.finished){this.main[key]=add(this.main[key],passed);return false}
+  if(key!==STAGE_KEYS[this.index])return false;
+  this.recent=add(this.recent,passed);
+  if(this.recent.length<config.window||this.rate<this.settings.passRates[key]-1e-9)return false;
   this.passed[this.index]=this.rate;this.index++;this.recent=[];return true
  }
- state(){return {index:this.index,recent:this.recent,passed:this.passed}}
+ state(){return {index:this.index,recent:this.recent,passed:this.passed,main:this.main}}
+ summary(){return {index:this.index,rate:this.rate,tries:this.recent.length,passed:this.passed,main:Object.fromEntries(Object.entries(this.main).map(([k,a])=>[k,{rate:share(a),tries:a.length}]))}}
 }

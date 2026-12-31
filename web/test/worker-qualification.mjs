@@ -37,7 +37,16 @@ await globalThis.onmessage({data:{type:'train',config:{...config,opponent:'stage
 assert.equal(all.filter(x=>x.type==='error').length,0,JSON.stringify(all.filter(x=>x.type==='error')));
 const passed=all.filter(x=>x.type==='notice'&&/^Stage \d passed/.test(x.text)).map(x=>Number(x.text[6]));assert.deepEqual(passed,[1,2,3,4,5]);
 const finished=all.findIndex(x=>x.type==='notice'&&x.text.includes('All five stages passed')),checked=all.findIndex(x=>x.type==='validationEnd');assert(checked>finished);
-assert.equal(all[checked].result.byStage.bump.trials,100);assert(all.filter(x=>x.type==='stats').at(-1).course.index===5);
+{const {byStage,trials}=all[checked].result,drills=Object.values(byStage).reduce((a,s)=>a+s.trials,0);assert.equal(trials,500);assert(drills>200&&drills<300)}{const c=all.filter(x=>x.type==='stats').at(-1).course;assert.equal(c.index,5);assert(c.main.match.tries>0&&c.main.bump.tries>0)}
+// Marks can be lowered while training runs: at 50% wins nothing passes until the new marks arrive.
+await globalThis.onmessage({data:{type:'restart'}});all=[];globalThis.mockHalfLost=true;let lowered=-1;const relay=globalThis.postMessage;
+globalThis.postMessage=m=>{relay(m);if(lowered<0&&m.type==='stats'&&m.course.tries===100){lowered=all.length;globalThis.onmessage({data:{type:'course',passRates:Object.fromEntries(['none','front','left','right','bump'].map(k=>[k,.4])),matchShare:0}})}};
+await globalThis.onmessage({data:{type:'train',config:{...config,opponent:'stages',budget:4096,rollout:64,validationEvery:100}}});
+globalThis.postMessage=relay;globalThis.mockHalfLost=false;
+const firstPass=all.findIndex(x=>x.type==='notice'&&x.text.startsWith('Stage 1 passed'));assert(lowered>0&&firstPass>=lowered,'passed before the marks were lowered');
+{const c=all.filter(x=>x.type==='stats').at(-1).course;assert.equal(c.index,5);assert.equal(c.main.match.tries,0)}
+await globalThis.onmessage({data:{type:'train',config:{...config,opponent:'stages',passRates:{none:7}}}});assert(all.at(-1).type!=='stats'||all.some(x=>x.type==='error'&&x.text.includes('Pass mark')));
+
 await globalThis.onmessage({data:{type:'download',kind:'json',config:{...config,opponent:'stages'}}});
 const saved=all.filter(x=>x.type==='download').at(-1).data;assert.equal(JSON.parse(saved).course.index,5);
 await globalThis.onmessage({data:{type:'restart'}});assert.equal(all.filter(x=>x.type==='stats').at(-1).course.index,0);

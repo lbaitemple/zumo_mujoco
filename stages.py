@@ -48,25 +48,32 @@ class Ram:
         v=self.speed*max(0.,np.cos(error))
         return np.clip([v-turn,v+turn],-1,1)
 
+PASS_RATES=[s.get("pass_rate",CONFIG["pass_rate"]) for s in CONFIG["stages"]]
+
 class StageCurriculum:
-    """Moves on once the learner passes enough of its last drills in the current stage."""
-    def __init__(self,index=0,recent=()):
+    """Moves on once the learner passes enough of its last drills in the current stage.
+
+    After the last stage comes main training: every try is a random stage, or, for
+    match_share of the tries, a full match ("match").
+    """
+    def __init__(self,index=0,recent=(),pass_rates=None,match_share=None):
         self.index=int(index);self.recent=[bool(x) for x in recent]
+        self.pass_rates=list(pass_rates or PASS_RATES)
+        self.match_share=CONFIG["match_share"] if match_share is None else match_share
     @property
     def finished(self):return self.index>=len(STAGE_KEYS)
     @property
-    def needed(self):return STAGES[STAGE_KEYS[self.index]].get("pass_rate",CONFIG["pass_rate"])
-    @property
     def rate(self):return float(np.mean(self.recent)) if self.recent else 0.
     def pick(self,rng):
-        if self.finished:return STAGE_KEYS[int(rng.integers(len(STAGE_KEYS)))]
+        if self.finished:
+            return "match" if rng.random()<self.match_share else STAGE_KEYS[int(rng.integers(len(STAGE_KEYS)))]
         if self.index and rng.random()<CONFIG["review"]:return STAGE_KEYS[int(rng.integers(self.index))]
         return STAGE_KEYS[self.index]
     def record(self,stage,passed):
         """True when this result completes the current stage."""
         if self.finished or stage!=STAGE_KEYS[self.index]:return False
         self.recent=(self.recent+[bool(passed)])[-CONFIG["window"]:]
-        if len(self.recent)<CONFIG["window"] or self.rate<self.needed:return False
+        if len(self.recent)<CONFIG["window"] or self.rate<self.pass_rates[self.index]-1e-9:return False
         self.index+=1;self.recent=[]
         return True
     def state(self):return {"index":self.index,"recent":list(self.recent)}

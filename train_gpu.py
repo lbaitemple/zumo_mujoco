@@ -8,14 +8,15 @@ from sim_pool import SimPool
 from evaluate_parallel import evaluate_parallel
 from curriculum import STAGES,DEFAULT_STAGES,stage_at,pick,easy_reset
 from reward_config import DEFAULT_REWARD,resolve_reward
-from stages import STAGE_KEYS,StageCurriculum
+from stages import CONFIG as STAGE_CONFIG,PASS_RATES,STAGE_KEYS,StageCurriculum
 
 ROOT=Path(__file__).resolve().parent
 DEFAULTS=dict(obs=11,hidden=16,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
               epochs=6,lr=1e-4,critic_lr=3e-4,entropy=.005,phase="target",
               stage_steps=list(DEFAULT_STAGES),target_opponent="random",target_mix=.85,
               target_win_rate=.90,validation_trials=100,validation_seed=90000,
-              validation_every=20,checkpoint_every=10,reward="v2",reward_weights=DEFAULT_REWARD,no_randomization=False)
+              validation_every=20,checkpoint_every=10,reward="v2",reward_weights=DEFAULT_REWARD,no_randomization=False,
+              pass_rate=PASS_RATES,match_share=STAGE_CONFIG["match_share"])
 
 def main():
     import torch
@@ -37,11 +38,15 @@ def main():
     p.add_argument("--stage-steps",type=int,nargs=4,metavar=("APPROACH","PURSUIT","PUSH","COMPETITION"))
     p.add_argument("--target-opponent",choices=("idle","random","forward","rule","stages",*STAGE_KEYS),
                    help="validation opponent; drills are the default with --phase stages")
+    p.add_argument("--pass-rate",type=float,nargs="+",metavar="RATE",
+                   help="share of the last tries that passes a stage: one number for all five stages, or five")
+    p.add_argument("--match-share",type=float,help="share of full matches in main training after stage 5; the rest are random stages")
     p.add_argument("--reward",choices=("v1","v2"))
     p.add_argument("--reward-weights",help="JSON numeric V2 reward overrides; changing reward requires --init")
     p.add_argument("--no-randomization",action="store_true",default=None)
     p.add_argument("--stop-at-target",action="store_true")
     a=p.parse_args()
+    if a.pass_rate and len(a.pass_rate)==1:a.pass_rate*=len(STAGE_KEYS)
     ck=None
     if a.resume:
         # Only tensors and primitive metadata are needed; do not unpickle arbitrary objects.
@@ -60,13 +65,15 @@ def main():
                 saved=resolve_reward(saved)
                 entered=resolve_reward(entered,saved) if entered is not None else None
             except (ValueError,TypeError) as e:p.error(str(e))
-        # Target rate controls reporting/early stopping, not the PPO objective.
-        if ck and k!="target_win_rate" and entered is not None and entered!=saved:p.error(f"--{k.replace('_','-')} differs from checkpoint; use --init to change training settings")
+        # These steer reporting and the curriculum, not the PPO objective, so a resumed run may change them.
+        if ck and k not in ("target_win_rate","pass_rate","match_share") and entered is not None and entered!=saved:p.error(f"--{k.replace('_','-')} differs from checkpoint; use --init to change training settings")
         config[k]=saved if entered is None else entered
         setattr(a,k,config[k])
     drills=a.phase in ("stages",*STAGE_KEYS)
     if drills and a.reward=="v1":p.error("curriculum stages require reward v2")
     if not drills and a.target_opponent in ("stages",*STAGE_KEYS):p.error("drill targets need --phase stages or a single stage")
+    if len(a.pass_rate)!=len(STAGE_KEYS) or min(a.pass_rate)<=0 or max(a.pass_rate)>1:p.error("--pass-rate needs one number or five, above 0 and up to 1")
+    if not 0<=a.match_share<=1:p.error("--match-share must be between 0 and 1")
     if a.reward=="v1" and a.reward_weights!=DEFAULT_REWARD:p.error("custom reward weights require reward v2")
     counts=[a.steps,a.hidden,a.envs,a.workers,a.rollout,a.minibatch,a.epochs,a.validation_trials,a.validation_every,a.checkpoint_every,*a.stage_steps]
     if min(counts)<1 or a.seed<0 or a.validation_seed<0:p.error("counts must be positive, seeds nonnegative")
@@ -91,7 +98,7 @@ def main():
     else:source=Actor(rng,dims)
     ag=GPU_PPO(source,device,a.seed,a.lr,a.critic_lr,a.entropy)
     total=update=0;best_rate=-1.;best_actor=None;best_row=None
-    pool=[source.clone()];course=StageCurriculum()
+    pool=[source.clone()];course=StageCurriculum(pass_rates=a.pass_rate,match_share=a.match_share)
     if ck:
         ag.actor.load_state_dict(ck["actor"])
         ag.critic.load_state_dict(ck["critic"])
@@ -105,7 +112,7 @@ def main():
         best_rate=ck["best_rate"];best_row=ck["best_row"]
         best_actor=unpack(ck["best_actor"]) if ck["best_actor"] is not None else None
         pool=[unpack(x) for x in ck["pool"]]
-        course=StageCurriculum(**ck.get("stage_curriculum",{}))
+        course=StageCurriculum(**ck.get("stage_curriculum",{}),pass_rates=a.pass_rate,match_share=a.match_share)
     start_total=total;end=total+a.steps;start=time.monotonic()
     if not (out/"initial.npz").exists():source.save(out/"initial.npz")
     if best_actor is not None:
@@ -172,14 +179,16 @@ def main():
         ag.actor.numpy_actor().save(out/"latest.npz")
         snapshot(out/"latest.pt")
     def current_stage(t):
-        if a.phase=="stages":return "all stages" if course.finished else STAGE_KEYS[course.index]
+        if a.phase=="stages":return "main" if course.finished else STAGE_KEYS[course.index]
         return a.phase if drills else stage_at(a.phase,t,a.stage_steps)
     def draw(stage):
         """Next match for one arena: its opponent, or the drill the simulator runs."""
-        if drills:return (course.pick(rng) if a.phase=="stages" else a.phase),None
+        if drills:
+            mode=course.pick(rng) if a.phase=="stages" else a.phase
+            return (str(rng.choice(("random","forward","idle","rule"))) if mode=="match" else mode),None
         return pick(stage,rng,pool,a.target_opponent,a.target_mix)
     def easy_start(stage):return not drills and easy_reset(stage)
-    def layout(matches,sides):return [(m[0] if drills else None,int(s)) for m,s in zip(matches,sides)]
+    def layout(matches,sides):return [(m[0] if m[0] in STAGE_KEYS else None,int(s)) for m,s in zip(matches,sides)]
     target_met=best_rate>=a.target_win_rate
     try:
         if not ck:
@@ -216,7 +225,7 @@ def main():
                         commands=np.zeros((a.envs,2,2));commands[indices,sides]=motor
                         for i in indices:
                             op=1-sides[i];mode,actor=opponents[i]
-                            if not drills:commands[i,op]=opponent_action(mode,obs[i,op],rng,actor)
+                            if mode not in STAGE_KEYS:commands[i,op]=opponent_action(mode,obs[i,op],rng,actor)
                         upcoming=current_stage(total+t*a.envs)
                         obs,gall,reward,done,winner,_=sims.step(commands,easy=easy_start(upcoming),auto_reset=True,drills=layout(following,1-sides))
                         R[t]=reward[indices,sides];D[t]=done;returns+=R[t]

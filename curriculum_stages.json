@@ -2,6 +2,7 @@
   "pass_rate": 0.85,
   "window": 100,
   "review": 0.3,
+  "match_share": 0.5,
   "distance_m": [0.17, 0.32],
   "search_forward": 0.02,
   "search_turn": 0.05,

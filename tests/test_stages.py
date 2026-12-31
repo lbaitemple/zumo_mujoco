@@ -83,7 +83,19 @@ class Stages(unittest.TestCase):
         c=StageCurriculum(4);last=int(np.ceil(STAGES["bump"]["pass_rate"]*n))
         for i in range(n):passed=c.record("bump",i<last)
         self.assertTrue(passed);self.assertTrue(c.finished)
-        c=StageCurriculum(5);self.assertTrue(c.finished);self.assertEqual({c.pick(rng) for _ in range(200)},set(STAGE_KEYS))
+        
+    def test_own_pass_marks_and_main_training(self):
+        c=StageCurriculum(pass_rates=[.57,.85,.85,.85,.75])
+        for i in range(100):passed=c.record("none",i<57)
+        self.assertTrue(passed)                                                          # exactly on the mark counts
+        c=StageCurriculum(pass_rates=[.58,.85,.85,.85,.75])
+        for i in range(100):passed=c.record("none",i<57)
+        self.assertFalse(passed)
+        rng=np.random.default_rng(4)
+        for share in (0.,.5,1.):
+            picks=[StageCurriculum(5,match_share=share).pick(rng) for _ in range(3000)]
+            self.assertAlmostEqual(picks.count("match")/3000,share,delta=.04)
+            for k in STAGE_KEYS:self.assertAlmostEqual(picks.count(k)/3000,(1-share)/5,delta=.03)
     def test_pool_and_evaluation(self):
         with SimPool(2,2,13,extended=True) as pool:
             pool.reset([1,2],drills=[("none",0),(None,1)])
