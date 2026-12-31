@@ -16,7 +16,9 @@ training and is not promised for a short lab.
   Look in environment.py's `Sumo.shaping_v2` and `Sumo.step`.
 - Physics: control step 0.1 s; MuJoCo physics step 0.005 s. CPU simulation;
   optional GPU acceleration for actor/critic computations.
-- Curriculum: approach → pursuit → push → competition → historical self-play.
+- Curriculum (`--phase stages`): alone → opponent in front → left → right → bumped from
+  the side or behind. `--phase auto` is the older schedule: approach → pursuit → push →
+  competition → historical self-play.
   This changes opponent mix and starting conditions, not five independent actors.
 - Domain randomization: varied traction, motor gains, sensor noise and delay.
 

@@ -1,0 +1,16 @@
+{
+  "pass_rate": 0.85,
+  "window": 100,
+  "review": 0.3,
+  "distance_m": [0.17, 0.32],
+  "search_forward": 0.02,
+  "search_turn": 0.05,
+  "ram": {"speed": [0.7, 1.0], "push_steps": 10, "back_steps": 8, "hits": 3},
+  "stages": [
+    {"key": "none", "label": "No opponent", "seconds": 15},
+    {"key": "front", "label": "Opponent in front", "side": 0, "bearing_deg": [0, 45], "seconds": 30},
+    {"key": "left", "label": "Opponent on the left", "side": 1, "bearing_deg": [45, 135], "seconds": 30},
+    {"key": "right", "label": "Opponent on the right", "side": -1, "bearing_deg": [45, 135], "seconds": 30},
+    {"key": "bump", "label": "Bumped from the side or behind", "side": 0, "pass_rate": 0.75, "bearing_deg": [60, 180], "distance_m": [0.12, 0.15], "seconds": 60}
+  ]
+}

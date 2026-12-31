@@ -31,5 +31,16 @@ await globalThis.onmessage({data:{type:'download',kind:'best',config:{...config,
 assert.equal(all.filter(x=>x.type==='download').at(-1).name,'best.npz');
 await globalThis.onmessage({data:{type:'test',config:{...config,seed:1000000000}}});
 assert(all.filter(x=>x.type==='error').at(-1).text.includes('overlap'));
+// Curriculum: five stages in order, no 500-match rounds until all are passed, progress saved in the checkpoint.
+all=[];await globalThis.onmessage({data:{type:'restart'}});
+await globalThis.onmessage({data:{type:'train',config:{...config,opponent:'stages',budget:4096,rollout:64,validationEvery:100}}});
+assert.equal(all.filter(x=>x.type==='error').length,0,JSON.stringify(all.filter(x=>x.type==='error')));
+const passed=all.filter(x=>x.type==='notice'&&/^Stage \d passed/.test(x.text)).map(x=>Number(x.text[6]));assert.deepEqual(passed,[1,2,3,4,5]);
+const finished=all.findIndex(x=>x.type==='notice'&&x.text.includes('All five stages passed')),checked=all.findIndex(x=>x.type==='validationEnd');assert(checked>finished);
+assert.equal(all[checked].result.byStage.bump.trials,100);assert(all.filter(x=>x.type==='stats').at(-1).course.index===5);
+await globalThis.onmessage({data:{type:'download',kind:'json',config:{...config,opponent:'stages'}}});
+const saved=all.filter(x=>x.type==='download').at(-1).data;assert.equal(JSON.parse(saved).course.index,5);
+await globalThis.onmessage({data:{type:'restart'}});assert.equal(all.filter(x=>x.type==='stats').at(-1).course.index,0);
+await globalThis.onmessage({data:{type:'load',name:'x.json',data:new TextEncoder().encode(saved)}});assert.equal(all.filter(x=>x.type==='stats').at(-1).course.index,5);
 await fs.unlink(out);
-console.log('Worker integration passed (mock match outcomes, real PPO): 500 each, failure reset, auto training beyond budget, same actor three passes, correct export and seed protection.');
+console.log('Worker integration passed (mock match outcomes, real PPO): 500 each, failure reset, auto training beyond budget, same actor three passes, correct export and seed protection; five curriculum stages in order.');

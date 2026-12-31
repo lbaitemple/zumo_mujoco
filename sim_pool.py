@@ -15,23 +15,25 @@ def _worker(conn, seeds, randomize, extended, reward_version, reward_weights):
             if cmd=="reset":
                 obs=[];states=[]
                 for i,e in enumerate(envs):
-                    seed,easy=payload[i]
+                    seed,easy,stage,learner=payload[i]
                     if seed is not None:e.rng=np.random.default_rng(seed)
-                    o=e.reset(easy);obs.append(o);states.append(_states(e,o))
+                    o=e.reset(easy,stage=stage,learner=learner);obs.append(o);states.append(_states(e,o))
                 conn.send(("ok",(np.array(obs),np.array(states))))
             elif cmd=="step":
-                actions,easy,auto_reset=payload
-                obs=[];states=[];rew=[];done=[];win=[];contact=[]
+                actions,easy,auto_reset,drills=payload
+                obs=[];states=[];rew=[];done=[];win=[];contact=[];cut=[];final=[]
                 for i,e in enumerate(envs):
                     # Evaluation may leave already-completed slots idle.
                     if actions[i] is None:
-                        o=e.observations();r=np.zeros(2,np.float32);d=True;info={"winner":None,"contact":False}
+                        o=e.observations();r=np.zeros(2,np.float32);d=True;info={"winner":None,"contact":False,"truncated":False}
                     else:
                         o,r,d,info=e.step(actions[i])
                     rew.append(r);done.append(d);win.append(-1 if info["winner"] is None else info["winner"]);contact.append(info["contact"])
-                    if d and auto_reset:o=e.reset(easy)
-                    obs.append(o);states.append(_states(e,o))
-                conn.send(("ok",(np.array(obs),np.array(states),np.array(rew),np.array(done),np.array(win),np.array(contact))))
+                    # States where a drill was cut short, before the reset replaces them.
+                    state=_states(e,o);cut.append(info["truncated"]);final.append(state)
+                    if d and auto_reset:o=e.reset(easy,stage=drills[i][0],learner=drills[i][1]);state=_states(e,o)
+                    obs.append(o);states.append(state)
+                conn.send(("ok",(np.array(obs),np.array(states),np.array(rew),np.array(done),np.array(win),np.array(contact),np.array(cut),np.array(final))))
             else:raise ValueError(cmd)
     except EOFError:pass
     except Exception: 
@@ -60,12 +62,17 @@ class SimPool:
             if status!="ok":raise RuntimeError(result)
             rows.append(result)
         return tuple(np.concatenate([r[k] for r in rows],axis=0) for k in range(len(rows[0])))
-    def reset(self,seeds=None,easy=False):
+    def reset(self,seeds=None,easy=False,drills=None):
+        """drills: one (stage or None, learner side) per arena; see stages.py."""
         if seeds is None:seeds=[None]*self.n
-        payload=[(seed,easy) for seed in seeds]
+        payload=[(seed,easy,*drill) for seed,drill in zip(seeds,drills or [(None,0)]*self.n)]
         return self._call("reset",[payload[s] for s in self.slices])
-    def step(self,actions,easy=False,auto_reset=True):
-        return self._call("step",[(actions[s],easy,auto_reset) for s in self.slices])
+    def step(self,actions,easy=False,auto_reset=True,drills=None):
+        """drills: what each arena plays next if it resets now. self.truncated marks drills
+        cut short by their time limit, self.final holds the states they stopped in."""
+        drills=drills or [(None,0)]*self.n
+        *rows,self.truncated,self.final=self._call("step",[(actions[s],easy,auto_reset,drills[s]) for s in self.slices])
+        return tuple(rows)
     def close(self):
         for c in self.conns:
             try:c.send(("close",None))

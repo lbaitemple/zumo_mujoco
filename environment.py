@@ -6,6 +6,7 @@ import mujoco
 from proximity import proximity, OBS_DIM, SENSOR_VERSION
 from ring import RADIUS, EDGE, LINES, floor_brightness
 from reward_config import resolve_reward
+from stages import CONFIG as STAGE_CONFIG,STAGES,Ram,place
 
 MODEL=Path(__file__).resolve().parent/"models"/"sumo.xml"
 DT=.1
@@ -46,11 +47,12 @@ class Sumo:
         self.brown=float(np.mean(LINES["brightness_range"]))
         self.prev_actions=np.zeros((2,2))
         self.last_applied=np.zeros((2,2))
-        self.t=0; self.ended=False
+        self.t=self.clock=0; self.ended=False; self.stage=None
         self.reset()
 
-    def reset(self,easy=False,weight=None):
-        """weight: robot A compared with B, +1 heavier, 0 equal, -1 lighter, None random."""
+    def reset(self,easy=False,weight=None,stage=None,learner=0):
+        """weight: robot A compared with B, +1 heavier, 0 equal, -1 lighter, None random.
+        stage: a curriculum drill for robot `learner` instead of a full match (stages.py)."""
         mujoco.mj_resetData(self.model,self.data)
         direction=self.rng.uniform(-np.pi,np.pi)
         vec=np.array([np.cos(direction),np.sin(direction)])
@@ -60,7 +62,7 @@ class Sumo:
         self.data.qpos[self.qidx[:,:2]]=pos-self.base
         self.data.qpos[self.qidx[:,2]]=yaw
         self.prev_actions[:]=0.; self.last_applied[:]=0.
-        self.t=0; self.ended=False
+        self.t=self.clock=0; self.ended=False; self.stage=None
         self.gains=self.rng.uniform(.85,1.15,(2,2)) if self.randomize else np.ones((2,2))
         self.traction=self.rng.uniform(.8,1.2,2) if self.randomize else np.ones(2)
         self.latency=(self.rng.random(2)<.12).astype(int) if self.randomize else np.zeros(2,dtype=int)
@@ -73,8 +75,19 @@ class Sumo:
         self.weight_ratio=1+self.weight*difference/2
         self.model.body_mass[self.ids]=self.base_mass*self.weight_ratio
         self.model.body_inertia[self.ids]=self.base_inertia*self.weight_ratio[:,None]
+        if stage is not None:self.start_drill(stage,learner)
         mujoco.mj_forward(self.model,self.data)
         return self.observations()
+
+    def start_drill(self,stage,learner):
+        self.stage=stage;self.learner=int(learner);self.alone=stage=="none"
+        poses=np.empty((2,3));poses[learner],poses[1-learner]=place(stage,self.rng)
+        self.data.qpos[self.qidx[:,:2]]=poses[:,:2]-self.base
+        self.data.qpos[self.qidx[:,2]]=poses[:,2]
+        self.limit=round(STAGES[stage]["seconds"]/DT)
+        # Drills are short, so start the match clock anywhere: the actor sees every time left.
+        self.clock=int(self.rng.integers(HORIZON-self.limit))
+        self.start_yaw=poses[learner,2];self.ram=Ram(self.rng) if stage=="bump" else None;self.touched=False
 
     def poses(self):
         return np.column_stack((self.data.qpos[self.qidx[:,:2]]+self.base,self.data.qpos[self.qidx[:,2]]))
@@ -96,7 +109,7 @@ class Sumo:
             # Floor analog noise; IR counts use six discrete brightness levels.
             obs[:,:3]=np.clip(obs[:,:3]+self.rng.normal(0.,.015,(2,3)),0,1)
         # The robot knows these two without a sensor: its clock and the button pressed.
-        obs=np.column_stack((obs,np.full(2,1-self.t/HORIZON),self.weight))
+        obs=np.column_stack((obs,np.full(2,1-(self.clock+self.t)/HORIZON),self.weight))
         return obs.astype(np.float32)
 
     def global_observation(self,i,obs):
@@ -144,6 +157,10 @@ class Sumo:
         actions=np.asarray(actions,dtype=float)
         if actions.shape!=(2,2) or not np.all(np.isfinite(actions)):raise ValueError("expected finite action (2,2)")
         old=self.poses()
+        if self.stage is not None:
+            # In a drill the simulator drives the other robot.
+            i=self.learner;actions=actions.copy()
+            actions[1-i]=self.ram.act(old[1-i],old[i],self.touched) if self.ram else 0.
         raw=self.raw_floor(old)
         # Optional one-control-tick delay; shield evaluates current true local
         # floor signal after the delay in this sim, before actuator application.
@@ -157,13 +174,18 @@ class Sumo:
             mujoco.mj_step(self.model,self.data)
             contact=contact or self.contact()
             exits=np.linalg.norm(self.poses()[:,:2],axis=1)>=RADIUS
+            if self.stage is not None and self.alone:exits[1-self.learner]=False
             if np.any(exits):break
         mujoco.mj_forward(self.model,self.data)
         new=self.poses(); self.t+=1
-        timeout=bool(not np.any(exits) and self.t>=HORIZON)
-        self.ended=bool(np.any(exits) or timeout)
+        timeout=bool(self.stage is None and not np.any(exits) and self.t>=HORIZON)
+        # A drill that runs out is cut short, not lost: trainers bootstrap its value.
+        truncated=bool(self.stage is not None and not np.any(exits) and self.t>=self.limit)
+        self.ended=bool(np.any(exits) or timeout or truncated); self.touched=contact
         # Only the lighter robot wins on time. Equal weights draw.
         if timeout and self.weight[0]:winner=0 if self.weight[0]<0 else 1
+        # Alone, the learner passes by staying on the ring and looking all the way round.
+        if truncated and self.alone and abs(new[self.learner,2]-self.start_yaw)>=2*np.pi:winner=self.learner
         if np.any(exits):
             if exits[0]!=exits[1]: winner=1 if exits[0] else 0
             if self.reward_version=="v2":
@@ -175,17 +197,24 @@ class Sumo:
                 rewards=np.array([15.,-15.] if winner==0 else [-15.,15.] if winner==1 else [-3.,-3.])
         else:
             if self.reward_version=="v2":
-                rewards=self.shaping_v2(old,new,applied,contact,self.reward_weights,self.weight)
+                rewards=self.shaping_v2(old,new,applied,contact,self.reward_weights,self.weight,self.stage is not None and self.alone)
+                if self.stage is not None and self.alone:rewards[self.learner]+=self.search_reward(old[self.learner],new[self.learner])
                 if timeout:
                     w=self.reward_weights
                     rewards+=np.array([-w["draw_penalty"] if winner is None else w["win_bonus"] if winner==i else -w["loss_penalty"] for i in range(2)])
             else:
                 rewards=self.shaping(old,new,applied,contact)
                 if timeout:rewards+=np.array([-3. if winner is None else 15. if winner==i else -15. for i in range(2)])
-        return self.observations(),rewards.astype(np.float32),self.ended,{"winner":winner,"contact":contact,"draw":self.ended and winner is None,"timeout":timeout,"weight":self.weight.copy(),"applied":applied.copy()}
+        return self.observations(),rewards.astype(np.float32),self.ended,{"winner":winner,"contact":contact,"draw":self.ended and winner is None,"timeout":timeout,"truncated":truncated,"weight":self.weight.copy(),"applied":applied.copy()}
+
+    def search_reward(self,old,new):
+        """Alone on the ring: drive forward and keep turning the same way to look around."""
+        step=(new[0]-old[0])*math.cos(old[2])+(new[1]-old[1])*math.sin(old[2])
+        turned=abs(new[2]-self.start_yaw)-abs(old[2]-self.start_yaw)
+        return STAGE_CONFIG["search_forward"]*float(np.clip(step/(MAX_SPEED*DT),0,1))+STAGE_CONFIG["search_turn"]*turned
 
     @staticmethod
-    def shaping_v2(old,new,actions,contact,reward_weights=None,weight=(0,0)):
+    def shaping_v2(old,new,actions,contact,reward_weights=None,weight=(0,0),alone=False):
         w=resolve_reward(reward_weights)
         # Signed progress avoids repeated out-and-back reward harvesting.
         r0=np.linalg.norm(old[:,:2],axis=1)
@@ -199,8 +228,9 @@ class Sumo:
             def facing(p):
                 dx,dy=p[j,:2]-p[i,:2]
                 return math.cos(math.atan2(dy,dx)-p[i,2])
-            rewards[i]+=w["heading"]*(facing(new)-facing(old))
-            rewards[i]+=w["approach"]*(d0-d1)*max(.15,(facing(old)+1)*.5)
+            if not alone:
+                rewards[i]+=w["heading"]*(facing(new)-facing(old))
+                rewards[i]+=w["approach"]*(d0-d1)*max(.15,(facing(old)+1)*.5)
             # Credit sustained forward contact and signed outward displacement.
             if contact and actions[i].mean()>.15 and facing(old)>.3:
                 progress=r1[j]-r0[j]

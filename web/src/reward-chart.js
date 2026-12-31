@@ -1,7 +1,7 @@
 import {CONTROL_DT,MATCH_SECONDS,clock} from './match.js';
 const $=id=>document.getElementById(id);
-export const TERM_LABELS={time:'Time penalty',heading:'Heading',approach:'Approach',push:'Push progress',contact:'Contact',stalemate:'Stalemate',boundary:'Boundary progress',edge:'Edge penalty',turn:'Turning',terminal:'Terminal',clip_adjustment:'Clipping adjustment'};
-const palette=['#a8b9c6','#bf9cff','#52bcff','#ffb16f','#ffdf72','#f38eaa','#75d9ae','#d18b6a','#a4a2ff','#f27a78','#83cbd3'];
+export const TERM_LABELS={time:'Time penalty',heading:'Heading',approach:'Approach',push:'Push progress',contact:'Contact',stalemate:'Stalemate',boundary:'Boundary progress',edge:'Edge penalty',turn:'Turning',search:'Searching (stage 1)',terminal:'Terminal',clip_adjustment:'Clipping adjustment'};
+const palette=['#a8b9c6','#bf9cff','#52bcff','#ffb16f','#ffdf72','#f38eaa','#75d9ae','#d18b6a','#a4a2ff','#c5e06a','#f27a78','#83cbd3'];
 const components=Object.keys(TERM_LABELS);
 const series=[{key:'reward',label:'Actual total reward',color:'#5dd0f0',get:r=>r.reward},...components.map((key,i)=>({key,label:TERM_LABELS[key],color:palette[i],get:r=>r.terms[key]??0}))];
 const cumulative={key:'total',label:'Cumulative reward',color:'#7ee2c4',get:r=>r.total};
@@ -40,11 +40,11 @@ function paint(){
  const live=current?.rows.length?current:liveSamples,liveRows=live?.rows||[],liveLast=liveRows.at(-1);
  const liveRange=range(liveRows,'auto');graph('liveRewardChart',liveRows,[series[0]],liveRange,liveLast);
  $('liveRewardMode').textContent=live?live.mode:'Waiting for match';$('liveRewardValue').textContent=liveLast?numText(liveLast.reward):'—';$('liveReturnValue').textContent=liveLast?numText(liveLast.total):'—';
- $('liveRewardSteps').textContent=liveRows.length.toLocaleString()+' / 1,500';
- $('liveRewardHint').textContent=liveLast?(liveLast.done?liveLast.result.toUpperCase()+' · completed at ':'Recorded through ')+clock(liveLast.time)+' / 2:30.0 · '+live.opponent+(current&&current.id!==live.id?' · preparing next match':''):'Press Play match or Train / continue to draw actual reward values.';
+ const liveMax=live?.maxSeconds??MATCH_SECONDS;$('liveRewardSteps').textContent=liveRows.length.toLocaleString()+' / '+Math.round(liveMax/CONTROL_DT).toLocaleString();
+ $('liveRewardHint').textContent=liveLast?(liveLast.done?liveLast.result.toUpperCase()+' · completed at ':'Recorded through ')+clock(liveLast.time)+' / '+clock(liveMax)+' · '+live.opponent+(current&&current.id!==live.id?' · preparing next match':''):'Press Play match or Train / continue to draw actual reward values.';
  const tr=chosen(),rows=tr?.rows||[],last=rows.at(-1);if(follow)selectedIndex=Math.max(0,rows.length-1);else selectedIndex=Math.min(selectedIndex,Math.max(0,rows.length-1));
  const selected=rows[selectedIndex],slider=$('traceSlider');slider.max=Math.max(0,rows.length-1);slider.value=selectedIndex;slider.disabled=!rows.length;$('traceFollow').disabled=!rows.length;$('traceCSV').disabled=!rows.length;
- $('traceSource').textContent=tr?tr.mode+' · opponent '+tr.opponent+' · '+(last?.done?last.result.toUpperCase():'Match in progress / paused')+' · '+rows.length.toLocaleString()+' / 1,500 recorded steps'+(last?' · '+clock(last.time)+' of 2:30.0':''):'Waiting for match data.';
+ $('traceSource').textContent=tr?tr.mode+' · opponent '+tr.opponent+' · '+(last?.done?last.result.toUpperCase():'Match in progress / paused')+' · '+rows.length.toLocaleString()+' / '+Math.round((tr.maxSeconds??MATCH_SECONDS)/CONTROL_DT).toLocaleString()+' recorded steps'+(last?' · '+clock(last.time)+' of 2:30.0':''):'Waiting for match data.';
  $('traceStep').textContent=selected?'Step '+selected.step+' · '+selected.time.toFixed(1)+' s':'No samples';
  const mode=$('traceSeries').value,curves=mode==='all'?[...series.slice(1),series[0]]:series.filter(s=>s.key===mode);
  chartRange=range(rows);graph('rewardChart',rows,curves,chartRange,selected);graph('returnChart',rows,[cumulative],chartRange,selected);

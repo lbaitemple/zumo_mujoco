@@ -12,7 +12,7 @@ export function opponent(){return [0,0]}
 export const pickOpponent=mode=>mode;
 export class Arena{
  constructor(core,seed){this.rng=new RNG(seed);this.reset()}
- reset(easy=false,seed=null){this.done=false;this.t=0;this.seed=seed;return this.obs=Array.from({length:2},()=>Array(11).fill(.2))}
+ reset(easy=false,seed=null,weight=null,drill=null){this.done=false;this.t=0;this.limit=1500;this.seed=seed;this.drill=drill;return this.obs=Array.from({length:2},()=>Array(11).fill(.2))}
  poses(){return [[0,0,0],[.2,0,3.14]]}
  global(i,obs,d){return Array(14+d).fill(.2)}
  step(applied,w){
@@ -20,7 +20,7 @@ export class Arena{
   // 450 pass, 449 fail; next block fails; then 450, 451, 460 pass.
   const counts=[450,449,449,450,451,460],wins=counts[round]??500,side=n%2;
   this.done=true;this.t=1;
-  return {t:1,done:true,p:this.poses(),obs:this.obs,applied,rewards:[1,-1],terms:[{},{}],contact:true,winner:n<wins?side:1-side}
+  return {t:1,done:true,p:this.poses(),obs:this.obs,applied,rewards:[1,-1],terms:[{},{}],contact:true,winner:k<0&&this.drill?this.drill.learner:n<wins?side:1-side}
  }
  dispose(){}
 }

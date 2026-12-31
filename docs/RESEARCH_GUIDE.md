@@ -90,7 +90,9 @@ best.npz is retained, though a local best.pt may not exist yet. To change
 configuration (learning rate, target, architecture, reward or curriculum), use
 --init with the best NPZ and a new output; that resets critic and optimizer.
 
-### 3. Full curriculum instead of random-only focus
+### 3. Opponent schedule instead of random-only focus
+
+For the five stages by opponent position, see *Five-stage curriculum* in the README.
 
 ```powershell
 python train_gpu.py `

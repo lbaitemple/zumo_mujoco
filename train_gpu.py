@@ -8,6 +8,7 @@ from sim_pool import SimPool
 from evaluate_parallel import evaluate_parallel
 from curriculum import STAGES,DEFAULT_STAGES,stage_at,pick,easy_reset
 from reward_config import DEFAULT_REWARD,resolve_reward
+from stages import STAGE_KEYS,StageCurriculum
 
 ROOT=Path(__file__).resolve().parent
 DEFAULTS=dict(obs=11,hidden=16,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
@@ -31,9 +32,11 @@ def main():
     p.add_argument("--obs",type=int,choices=(11,))
     for key in ("lr","critic_lr","entropy","target_mix","target_win_rate"):
         p.add_argument("--"+key.replace("_","-"),type=float)
-    p.add_argument("--phase",choices=("auto","target",*STAGES))
+    p.add_argument("--phase",choices=("auto","target",*STAGES,"stages",*STAGE_KEYS),
+                   help="stages: five-stage curriculum (none, front, left, right, bump); or name one of them")
     p.add_argument("--stage-steps",type=int,nargs=4,metavar=("APPROACH","PURSUIT","PUSH","COMPETITION"))
-    p.add_argument("--target-opponent",choices=("idle","random","forward","rule"))
+    p.add_argument("--target-opponent",choices=("idle","random","forward","rule","stages",*STAGE_KEYS),
+                   help="validation opponent; drills are the default with --phase stages")
     p.add_argument("--reward",choices=("v1","v2"))
     p.add_argument("--reward-weights",help="JSON numeric V2 reward overrides; changing reward requires --init")
     p.add_argument("--no-randomization",action="store_true",default=None)
@@ -46,6 +49,8 @@ def main():
         if ck.get("format")!="zumo-v2-1":p.error("not a V2 training checkpoint; use --init for NPZ actors")
         if ck.get("sensor_version")!=SENSOR_VERSION:p.error("incompatible sensor geometry; train a new 11-input actor")
         if ck.get("match_seconds")!=MATCH_SECONDS or ck.get("control_dt")!=DT:p.error("checkpoint was trained for a different match duration; initialize from its .npz actor using --init and evaluate again")
+    drills=a.phase in ("stages",*STAGE_KEYS)
+    if drills and a.target_opponent is None and not ck:a.target_opponent=a.phase
     config={"sensor_version":SENSOR_VERSION,"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON}
     for k,v in DEFAULTS.items():
         entered=getattr(a,k)
@@ -59,6 +64,9 @@ def main():
         if ck and k!="target_win_rate" and entered is not None and entered!=saved:p.error(f"--{k.replace('_','-')} differs from checkpoint; use --init to change training settings")
         config[k]=saved if entered is None else entered
         setattr(a,k,config[k])
+    drills=a.phase in ("stages",*STAGE_KEYS)
+    if drills and a.reward=="v1":p.error("curriculum stages require reward v2")
+    if not drills and a.target_opponent in ("stages",*STAGE_KEYS):p.error("drill targets need --phase stages or a single stage")
     if a.reward=="v1" and a.reward_weights!=DEFAULT_REWARD:p.error("custom reward weights require reward v2")
     counts=[a.steps,a.hidden,a.envs,a.workers,a.rollout,a.minibatch,a.epochs,a.validation_trials,a.validation_every,a.checkpoint_every,*a.stage_steps]
     if min(counts)<1 or a.seed<0 or a.validation_seed<0:p.error("counts must be positive, seeds nonnegative")
@@ -83,7 +91,7 @@ def main():
     else:source=Actor(rng,dims)
     ag=GPU_PPO(source,device,a.seed,a.lr,a.critic_lr,a.entropy)
     total=update=0;best_rate=-1.;best_actor=None;best_row=None
-    pool=[source.clone()]
+    pool=[source.clone()];course=StageCurriculum()
     if ck:
         ag.actor.load_state_dict(ck["actor"])
         ag.critic.load_state_dict(ck["critic"])
@@ -97,6 +105,7 @@ def main():
         best_rate=ck["best_rate"];best_row=ck["best_row"]
         best_actor=unpack(ck["best_actor"]) if ck["best_actor"] is not None else None
         pool=[unpack(x) for x in ck["pool"]]
+        course=StageCurriculum(**ck.get("stage_curriculum",{}))
     start_total=total;end=total+a.steps;start=time.monotonic()
     if not (out/"initial.npz").exists():source.save(out/"initial.npz")
     if best_actor is not None:
@@ -122,7 +131,7 @@ def main():
     print("Reward weights:",json.dumps(a.reward_weights,sort_keys=True),flush=True)
     print("Resume restores training state, starts new MuJoCo episodes." if ck else "Starting new PPO optimizer/critic.",flush=True)
     train_header=["update","steps","stage","wins","losses","draws","mean_match_return","policy_loss","value_loss","approx_kl","clip_fraction","steps_per_second"]
-    val_header=["update","steps","opponent","trials","wins","losses","draws","win_rate","mean_return","contact_rate","heavier_win_rate","equal_win_rate","lighter_win_rate","match_seconds","control_dt","max_steps"]
+    val_header=["update","steps","opponent","trials","wins","losses","draws","win_rate","mean_return","contact_rate","heavier_win_rate","equal_win_rate","lighter_win_rate",*("stage_"+k+"_win_rate" for k in STAGE_KEYS),"match_seconds","control_dt","max_steps"]
     def log_file(name,header):
         path=out/name;new=not path.exists() or path.stat().st_size==0
         f=path.open("a",newline="");writer=csv.DictWriter(f,fieldnames=header)
@@ -138,7 +147,8 @@ def main():
                numpy_rng=rng.bit_generator.state,torch_rng=torch.get_rng_state(),
                cuda_rng=torch.cuda.get_rng_state() if device=="cuda" else None,
                mps_rng=torch.mps.get_rng_state() if device=="mps" else None,
-               best_rate=best_rate,best_row=best_row,best_actor=pack(best_actor) if best_actor is not None else None)
+               best_rate=best_rate,best_row=best_row,best_actor=pack(best_actor) if best_actor is not None else None,
+               stage_curriculum=course.state())
         tmp=path.with_name(path.name+".tmp");torch.save(d,tmp);tmp.replace(path)
     def validate():
         nonlocal best_rate,best_actor,best_row
@@ -161,7 +171,15 @@ def main():
     def save_latest():
         ag.actor.numpy_actor().save(out/"latest.npz")
         snapshot(out/"latest.pt")
-    def current_stage(t):return stage_at(a.phase,t,a.stage_steps)
+    def current_stage(t):
+        if a.phase=="stages":return "all stages" if course.finished else STAGE_KEYS[course.index]
+        return a.phase if drills else stage_at(a.phase,t,a.stage_steps)
+    def draw(stage):
+        """Next match for one arena: its opponent, or the drill the simulator runs."""
+        if drills:return (course.pick(rng) if a.phase=="stages" else a.phase),None
+        return pick(stage,rng,pool,a.target_opponent,a.target_mix)
+    def easy_start(stage):return not drills and easy_reset(stage)
+    def layout(matches,sides):return [(m[0] if drills else None,int(s)) for m,s in zip(matches,sides)]
     target_met=best_rate>=a.target_win_rate
     try:
         if not ck:
@@ -179,9 +197,9 @@ def main():
             with SimPool(a.envs,a.workers,simseed,not a.no_randomization,extended=True,reward_version=a.reward,reward_weights=a.reward_weights) as sims:
                 stage=current_stage(total)
                 sides=np.arange(a.envs)%2;indices=np.arange(a.envs)
-                opponents=[pick(stage,rng,pool,a.target_opponent,a.target_mix) for _ in sides]
+                opponents=[draw(stage) for _ in sides];following=[draw(stage) for _ in sides]
                 returns=np.zeros(a.envs)
-                obs,gall=sims.reset(easy=easy_reset(stage))
+                obs,gall=sims.reset(easy=easy_start(stage),drills=layout(opponents,sides))
                 while total<end:
                     stage=current_stage(total)
                     T=min(a.rollout,max(1,(end-total+a.envs-1)//a.envs))
@@ -198,17 +216,21 @@ def main():
                         commands=np.zeros((a.envs,2,2));commands[indices,sides]=motor
                         for i in indices:
                             op=1-sides[i];mode,actor=opponents[i]
-                            commands[i,op]=opponent_action(mode,obs[i,op],rng,actor)
+                            if not drills:commands[i,op]=opponent_action(mode,obs[i,op],rng,actor)
                         upcoming=current_stage(total+t*a.envs)
-                        obs,gall,reward,done,winner,_=sims.step(commands,easy=easy_reset(upcoming),auto_reset=True)
+                        obs,gall,reward,done,winner,_=sims.step(commands,easy=easy_start(upcoming),auto_reset=True,drills=layout(following,1-sides))
                         R[t]=reward[indices,sides];D[t]=done;returns+=R[t]
+                        cut=np.flatnonzero(sims.truncated)
+                        if len(cut):R[t,cut]+=.99*ag.value(sims.final[cut,sides[cut]])
                         for i in np.flatnonzero(done):
                             if winner[i]<0:draws+=1
                             elif winner[i]==sides[i]:wins+=1
                             else:losses+=1
                             finished.append(float(returns[i]));returns[i]=0
+                            if a.phase=="stages" and course.record(opponents[i][0],winner[i]==sides[i]):
+                                print(f"STAGE PASSED at {total+t*a.envs} steps: {opponents[i][0]}; next {current_stage(total)}",flush=True)
                             sides[i]=1-sides[i]
-                            opponents[i]=pick(upcoming,rng,pool,a.target_opponent,a.target_mix)
+                            opponents[i],following[i]=following[i],draw(upcoming)
                     adv,ret=gae(R,D,V,ag.value(gall[indices,sides]))
                     batch=(X.reshape(-1,a.obs),G.reshape(-1,14+a.obs),Z.reshape(-1,2),LP.ravel(),adv.ravel(),ret.ravel())
                     pl,vl,kl,frac=ag.update(batch,epochs=a.epochs,minibatch=a.minibatch)

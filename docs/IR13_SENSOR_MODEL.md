@@ -36,6 +36,7 @@ cd web
 npm ci
 node --test test/proximity.test.mjs test/qualification.test.mjs
 node test/worker-qualification.mjs
+node test/stages.test.mjs
 node smoke-node.mjs
 npm run build
 ```

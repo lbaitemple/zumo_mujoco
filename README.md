@@ -1,4 +1,6 @@
-> **Dashboard v7 (11 inputs):** an 11 → 16 → 16 → 2 actor: three floor sensors, six IR readings, match time left, and whether this robot is heavier, equal or lighter. No encoder calibration, and it fits the Zumo 32U4. Older 6/9/10/13-input checkpoints are incompatible. See the [sensor guide](docs/IR13_SENSOR_MODEL.md) and [match rules](#match-rules).
+> **Dashboard v8 (five-stage curriculum):** the robot can now learn in five stages: alone, opponent in front, on the left, on the right, then bumped from the side or behind. See [Five-stage curriculum](#five-stage-curriculum). The network is unchanged, so v7 policies still load.
+
+> **11 inputs:** an 11 → 16 → 16 → 2 actor: three floor sensors, six IR readings, match time left, and whether this robot is heavier, equal or lighter. No encoder calibration, and it fits the Zumo 32U4. Older 6/9/10/13-input checkpoints are incompatible. See the [sensor guide](docs/IR13_SENSOR_MODEL.md) and [match rules](#match-rules).
 
 > **Dashboard qualification:** browser training requires three consecutive 500-match passes on a frozen actor, default 90%. Training auto-continues after failures. See [qualification and update guide](docs/QUALIFICATION_V4.md).
 
@@ -102,7 +104,8 @@ python train.py --device cpu --init policies/seed.npz --phase target --steps 100
 ```
 
 For the Mac use `--device mps` only after verifying and smoke-testing MPS.
-Use `--phase auto --steps 15000000` for the full five-stage curriculum.
+Use `--phase stages` for the [five-stage curriculum](#five-stage-curriculum), or
+`--phase auto --steps 15000000` for the older schedule of harder opponents.
 Use a fresh output directory, and omit `--stop-at-target` if you want all stages.
 Train.py is an alias for the same trainer as train_gpu.py. The update count is
 based on environment/control transitions, not gradient epochs.
@@ -201,8 +204,10 @@ the architecture and rewards.
 - models/sumo.xml — MuJoCo physical plant; models/ring.png is its ring picture, made by scripts/build_ring.py.
 - environment.py — observation, motor mapping, reward, terminal conditions.
 - ppo.py / gpu_ppo.py — deterministic actor and PPO/GAE.
-- curriculum.py / sim_pool.py — opponent stages and physics worker processes.
+- stages.py / curriculum_stages.json — the five-stage curriculum and its settings.
+- curriculum.py / sim_pool.py — opponent schedule and physics worker processes.
 - train.py / evaluate.py / test.py — primary lab interfaces.
+- ZumoPPO_platformio/ — the robot program for VS Code, with the weights of policies/trained.npz.
 - tests/ and scripts/smoke.py — software verification.
 - runs/ and artifacts/ — ignored generated outputs; keep checkpoints private
   or publish selected/reviewed outputs as releases or Actions artifacts.
@@ -250,3 +255,46 @@ Each match picks one weight category at random: the learner is heavier, equal or
 | Lighter (−1) | win | win |
 
 The time penalty does not apply to the lighter robot, because time is on its side. All three categories share one actor and one reward function.
+
+## Five-stage curriculum
+
+The other robot is the obstacle. Each try ("drill") puts it in a known place around the learner, wherever the learner happens to be and whichever way it faces.
+
+| Stage | Other robot | Passed when the learner |
+|---|---|---|
+| 1 `none` | Not on the ring | stays on for 15 s and looks all the way around |
+| 2 `front` | Standing within 45° of straight ahead | pushes it out within 30 s |
+| 3 `left` | Standing 45–135° to the left | pushes it out within 30 s |
+| 4 `right` | Standing 45–135° to the right | pushes it out within 30 s |
+| 5 `bump` | Starts right beside or behind it (60–180°), rams it three times, then stops | survives and pushes it out within 60 s |
+
+The learner moves on when it passes 85% of its last 100 tries in the current stage, or 75% in stage 5, where even a well-trained policy reaches only about 82%. 30% of tries repeat earlier stages, so it does not forget them. After stage 5 it practises all five. Weights, reward and network are the same as in full matches, with two differences:
+
+- Alone in stage 1 there is nothing to approach or push, so those terms are zero and a small search reward pays for driving and for turning steadily one way.
+- A try that runs out of time is cut short, not lost. Training estimates what would have come next instead of giving a draw penalty.
+
+**In the browser:** choose **Train the five stages**. **Watch** on a card plays that stage. To test, set the opponent to *All five stages* or to one stage; the result lists each stage separately. When all five are passed, set the opponent to *Mixed* and train on for full matches.
+
+**In Python:**
+
+```bash
+python train.py --device cpu --init policies/seed.npz --phase stages --steps 3000000 --envs 16 --workers 8 --out runs/stages
+python test.py --checkpoint runs/stages/latest.npz --opponent stages --trials 500 --out runs/stages/test.csv
+python demo.py --checkpoint runs/stages/latest.npz --opponent bump
+```
+
+`--phase left` trains one stage only. All settings are in `curriculum_stages.json`; copy it to `web/src/` and rebuild the site if you change it.
+
+### Does it help?
+
+Six runs from the untrained seed, about 1.35 million steps each: three with the stages first and three with full matches only. Averages over the three seeds, 100 tries per cell and seed (lowest to highest seed in brackets):
+
+| Test | Stages first | Matches only |
+|---|---|---|
+| Front, left and right stages | 82% (80–83) | 73% (64–79) |
+| Bumped from the side or behind | 69% (62–73) | 48% (44–55) |
+| Full matches, four opponents | 74% (69–80) | 70% (62–83) |
+
+The stages teach the skills they practise. They made no clear difference to full-match wins, where the seed mattered more.
+
+The robot has no sensor for a hit from behind: its IR sensors look forward and to the sides, and the bump is not one of the 11 inputs. It can only learn to keep turning until it sees the attacker.

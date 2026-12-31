@@ -24,11 +24,12 @@ def main():
     actor=Actor.load(a.checkpoint);other=Actor.load(a.opponent_checkpoint) if a.opponent_checkpoint else None
     env=Sumo(seed,not a.no_randomization,extended=True)
     env.rng=np.random.default_rng(seed)
-    obs=env.reset();rng=np.random.default_rng(seed+1000000)
+    stage=row.get("stage") or None
+    obs=env.reset(stage=stage,learner=side);rng=np.random.default_rng(seed+1000000)
     frames=[];outcome="stopped";actual=None
     def tick():
         nonlocal obs,outcome,actual
-        commands=np.zeros((2,2));commands[side]=actor.act(obs[side]);commands[1-side]=opponent_action(mode,obs[1-side],rng,other)
+        commands=np.zeros((2,2));commands[side]=actor.act(obs[side]);commands[1-side]=0. if stage else opponent_action(mode,obs[1-side],rng,other)
         obs,_,done,info=env.step(commands)
         frames.append({"p":env.poses().tolist(),"motor":info["applied"].tolist(),"obs":obs.tolist(),"contact":bool(info["contact"])})
         if done:

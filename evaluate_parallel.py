@@ -6,18 +6,22 @@ from ppo import Actor
 from environment import HORIZON,MATCH_SECONDS,DT,opponent_action
 from sim_pool import SimPool
 from reward_config import resolve_reward,DEFAULT_REWARD
+from stages import STAGE_KEYS
 
 ROOT=Path(__file__).resolve().parent
 WEIGHT_NAMES={1:"heavier",0:"equal",-1:"lighter"}
 
 def evaluate_parallel(actor,mode,trials,seed,envs=16,workers=4,other=None,randomize=True,reward_version="v2",reward_weights=None):
+    """mode: an opponent, one curriculum stage, or 'stages' for all five in turn."""
     N=min(trials,envs);results=[]
     extended=True
     with SimPool(N,min(workers,N),seed,randomize,extended=extended,reward_version=reward_version,reward_weights=reward_weights) as pool:
         for first in range(0,trials,N):
             n=min(N,trials-first);ids=np.arange(first,first+N)
-            obs,_=pool.reset([seed+int(j) for j in ids],easy=False)
-            sides=ids%2;active=np.arange(N)<n
+            sides=ids%2
+            stages=[STAGE_KEYS[j%5] if mode=="stages" else mode if mode in STAGE_KEYS else None for j in ids]
+            obs,_=pool.reset([seed+int(j) for j in ids],easy=False,drills=list(zip(stages,sides)))
+            active=np.arange(N)<n
             rngs=[np.random.default_rng(seed+1000000+int(j)) for j in ids]
             weights=obs[np.arange(N),sides,10].astype(int)
             returns=np.zeros(N);contacts=np.zeros(N,dtype=bool)
@@ -27,30 +31,32 @@ def evaluate_parallel(actor,mode,trials,seed,envs=16,workers=4,other=None,random
                 commands=[None]*N
                 for i in np.flatnonzero(active):
                     a=np.zeros((2,2));a[sides[i]]=motor[i]
-                    a[1-sides[i]]=opponent_action(mode,obs[i,1-sides[i]],rngs[i],other)
+                    if stages[i] is None:a[1-sides[i]]=opponent_action(mode,obs[i,1-sides[i]],rngs[i],other)
                     commands[i]=a
                 obs,_,reward,done,winner,contact=pool.step(commands,auto_reset=False)
                 returns[active]+=reward[np.arange(N),sides][active]
                 contacts|=contact&active
                 for i in np.flatnonzero(active&done):
                     outcome="draw" if winner[i]<0 else "win" if winner[i]==sides[i] else "loss"
-                    results.append({"seed":int(seed+ids[i]),"side":int(sides[i]),"weight":WEIGHT_NAMES[weights[i]],"result":outcome,
+                    results.append({"seed":int(seed+ids[i]),"side":int(sides[i]),"weight":WEIGHT_NAMES[weights[i]],"stage":stages[i] or "","result":outcome,
                                     "return":float(returns[i]),"contact":bool(contacts[i]),"steps":step+1,"sim_time_seconds":(step+1)*DT})
                 active&=~done
             if active.any():raise RuntimeError("match did not terminate at horizon")
     w=sum(r["result"]=="win" for r in results);l=sum(r["result"]=="loss" for r in results)
-    def rate(name):
-        group=[r["result"]=="win" for r in results if r["weight"]==name]
+    def rate(name,key="weight"):
+        group=[r["result"]=="win" for r in results if r[key]==name]
         return float(np.mean(group)) if group else ""
     return {"opponent":mode,"trials":trials,"wins":w,"losses":l,"draws":trials-w-l,
             "win_rate":w/trials,"mean_return":float(np.mean([r["return"] for r in results])),
             "contact_rate":float(np.mean([r["contact"] for r in results])),"match_seconds":MATCH_SECONDS,"control_dt":DT,"max_steps":HORIZON,
-            **{name+"_win_rate":rate(name) for name in WEIGHT_NAMES.values()}},results
+            **{name+"_win_rate":rate(name) for name in WEIGHT_NAMES.values()},
+            **{"stage_"+name+"_win_rate":rate(name,"stage") for name in STAGE_KEYS}},results
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--checkpoint",type=Path,required=True)
-    p.add_argument("--opponent",choices=["idle","random","forward","rule","policy","all"],default="random")
+    p.add_argument("--opponent",choices=["idle","random","forward","rule","policy","all","stages",*STAGE_KEYS],default="random",
+                   help="stages: the five curriculum drills in turn; or name one of them")
     p.add_argument("--opponent-checkpoint",type=Path)
     p.add_argument("--trials",type=int,default=200);p.add_argument("--seed",type=int,default=170000)
     p.add_argument("--envs",type=int,default=16);p.add_argument("--workers",type=int,default=4)
