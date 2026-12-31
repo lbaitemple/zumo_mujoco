@@ -1,4 +1,4 @@
-> Historical notes for the earlier 13-input version (v5). The current version uses 11 inputs and an 11 → 16 → 16 → 2 actor; see README.md.
+> Historical notes for the earlier 13-input version (v5). The current version uses 14 inputs and a 14 → 12 → 12 → 2 actor; see README.md.
 
 # Zumo MuJoCo IR13 — Dashboard v5 update
 

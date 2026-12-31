@@ -14,5 +14,5 @@ const a=new Arena(core,1,false),b=new Arena(core,1,false),middle=e=>(e.poses()[0
 for(const [e,weight] of [[a,1],[b,-1]]){e.reset(false,null,weight);[[-.06,0],[.06,Math.PI]].forEach(([x,yaw],i)=>{e.d.qpos[e.q[i][0]]=x-e.base[i][0];e.d.qpos[e.q[i][1]]=-e.base[i][1];e.d.qpos[e.q[i][2]]=yaw})}
 for(let k=0;k<30;k++)for(const e of [a,b])if(!e.done)e.step([[1,1],[1,1]],w);
 assert(middle(a)>.02&&middle(b)<-.02,'heavier robot must win a straight shove');
-assert.deepEqual(a.reset(false,3,1).map(o=>o.slice(9)),[[1,1],[1,-1]]);
+assert.deepEqual(a.reset(false,3,1).map(o=>o.slice(9,11)),[[1,1],[1,-1]]);
 await fs.unlink(out);console.log('Match rules passed: lighter wins on time, equal draws, heavier wins a straight shove.');

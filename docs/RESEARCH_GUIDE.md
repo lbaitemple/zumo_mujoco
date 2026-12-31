@@ -41,7 +41,7 @@ python train_gpu.py `
   --device cuda `
   --init "$HOME\Downloads\Zumo_MuJoCo_PPO_GPU\artifacts\rtx4090_run3\best.npz" `
   --phase target `
-  --obs 11 --hidden 16 `
+  --obs 14 --hidden 12 `
   --steps 5000000 `
   --envs 32 --workers 8 `
   --rollout 256 --minibatch 512 `
@@ -92,7 +92,7 @@ configuration (learning rate, target, architecture, reward or curriculum), use
 
 ### 3. Opponent schedule instead of random-only focus
 
-For the five stages by opponent position, see *Five-stage curriculum* in the README.
+For the six stages by opponent position and behaviour, see *Six-stage curriculum* in the README.
 
 ```powershell
 python train_gpu.py `
@@ -172,8 +172,8 @@ python export.py --checkpoint artifacts/v2_run1/best.npz --out artifacts/v2_run1
 
 Produces portable C++ float inference, storing weights in AVR PROGMEM when
 compiled on AVR and standard const arrays otherwise; includes test vectors.
-11-16-16-2 has 498 deterministic parameters (1,992 bytes), 11-32-32-2 has
-1,506 (6,024 bytes), excluding two training-only log std parameters. This
+14-12-12-2 has 362 deterministic parameters (1,448 bytes), 14-32-32-2 has
+1,602 (6,408 bytes), excluding two training-only log std parameters. This
 is weight storage, not total program or SRAM usage. The larger actor
 may exceed practical 32U4 timing or firmware space. Do not flash this header alone; connect and
 calibrate sensors, motors and timing, include safety logic, benchmark runtime,
@@ -186,13 +186,15 @@ firmware or quantization.
 - 3–8: six IR brightness counts divided by six, in receiver order L/F/R and transmitter group order L/R. See [sensor model](IR13_SENSOR_MODEL.md).
 - 9: match time left, 1 at the start and 0 at the limit.
 - 10: weight category, +1 heavier, 0 equal, -1 lighter than the opponent.
+- 11–13: IMU: forward acceleration, leftward acceleration (both / 3 m/s²) and
+  turn rate to the left (/ 10 rad/s). See [sensor model](IR13_SENSOR_MODEL.md#imu).
 - Track speeds and previous commands are not actor inputs: they need encoder
   calibration on the robot. The critic still sees true velocities in training.
-- Actor: 11 → 16 → 16 → 2, tanh hidden and bounded continuous output.
-  Configurable hidden width; 11 inputs are required. During PPO the actor
+- Actor: 14 → 12 → 12 → 2, tanh hidden and bounded continuous output.
+  Configurable hidden width; 14 inputs are required. During PPO the actor
   samples a Gaussian latent action, followed by tanh. Evaluation uses tanh
   of the mean, with no stochastic exploration.
-- Critic: 25 → 64 → 64 → 1 for 11 inputs. Includes privileged two-robot
+- Critic: 28 → 64 → 64 → 1 for 14 inputs. Includes privileged two-robot
   pose/velocity state, not required during deployment.
 - Default control tick 0.10 s, MuJoCo integrator tick 0.005 s, match time limit
   1,500 ticks (150 simulated seconds). Observation/actuation randomization

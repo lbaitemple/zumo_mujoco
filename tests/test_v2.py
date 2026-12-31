@@ -13,28 +13,28 @@ from export import export
 class TestV2(unittest.TestCase):
     def test_widen_same_observation_model(self):
         r=np.random.default_rng(41)
-        a=Actor(r,(11,16,16,2));b=a.widen((11,32,32,2),r)
-        x=r.uniform(-1,1,(128,11)).astype(np.float32)
+        a=Actor(r,(14,16,16,2));b=a.widen((14,32,32,2),r)
+        x=r.uniform(-1,1,(128,14)).astype(np.float32)
         np.testing.assert_allclose(a.act(x),b.act(x),atol=1e-6)
         np.testing.assert_equal(a.logstd,b.logstd)
         with tempfile.TemporaryDirectory() as d:
             p=Path(d)/"test.npz";b.save(p)
             np.testing.assert_allclose(Actor.load(p).act(x),b.act(x))
-        with self.assertRaises(ValueError):b.widen((11,16,16,2),r)
+        with self.assertRaises(ValueError):b.widen((14,16,16,2),r)
     def test_obs_and_seed(self):
         a=Sumo(17,True,False);b=Sumo(17,True,True)
         for _ in range(5):
             action=np.array([[.8,.6],[-.2,.5]])
             x,_,_,_=a.step(action);y,_,_,_=b.step(action)
             np.testing.assert_allclose(x,y)
-        self.assertEqual(b.global_observation(0,y).shape,(25,))
+        self.assertEqual(b.global_observation(0,y).shape,(28,))
         np.testing.assert_allclose(rule(x[0]),rule(y[0]))
     def test_torch_bridge_update(self):
         torch.set_num_threads(1)
         for device in ["cpu"]+(["cuda"] if torch.cuda.is_available() else [])+(["mps"] if torch.backends.mps.is_available() else []):
             r=np.random.default_rng(4);a=Actor(r)
             ag=GPU_PPO(a,device,4)
-            x=r.normal(size=(32,11)).astype(np.float32);g=r.normal(size=(32,25)).astype(np.float32)
+            x=r.normal(size=(32,14)).astype(np.float32);g=r.normal(size=(32,28)).astype(np.float32)
             with torch.no_grad():actual=torch.tanh(ag.actor(ag.tensor(x))).cpu().numpy()
             np.testing.assert_allclose(actual,a.act(x),atol=1e-5)
             _,z,lp,_=ag.rollout(x,g)
@@ -44,7 +44,7 @@ class TestV2(unittest.TestCase):
             self.assertFalse(np.array_equal(before,ag.actor.numpy_actor().net.p["W2"]))
     def test_spawn(self):
         with SimPool(2,2,13,False,extended=True) as s:
-            x,g=s.reset([1,2]);self.assertEqual(x.shape,(2,2,11));self.assertEqual(g.shape,(2,2,25))
+            x,g=s.reset([1,2]);self.assertEqual(x.shape,(2,2,14));self.assertEqual(g.shape,(2,2,28))
             x,g,r,d,w,c=s.step(np.zeros((2,2,2)))
             self.assertEqual(r.shape,(2,2));self.assertTrue(np.isfinite(g).all())
     def test_curriculum(self):
@@ -54,7 +54,7 @@ class TestV2(unittest.TestCase):
         self.assertEqual(pick("target",np.random.default_rng(0),[Actor()],target="random",mix=1)[0],"random")
     def test_eval_and_widen(self):
         a=Actor.load(Path(__file__).resolve().parents[1]/"policies/seed.npz")
-        b=a.widen((11,32,32,2),np.random.default_rng(7))
+        b=a.widen((14,32,32,2),np.random.default_rng(7))
         old,old_matches=evaluate_parallel(a,"random",4,88888,2,2)
         new,new_matches=evaluate_parallel(b,"random",4,88888,2,2)
         for r,m in ((old,old_matches),(new,new_matches)):
@@ -62,6 +62,6 @@ class TestV2(unittest.TestCase):
             self.assertEqual(sorted(x["seed"] for x in m),list(range(88888,88892)))
     def test_export(self):
         with tempfile.TemporaryDirectory() as d:
-            p=Path(d);a=Actor(dims=(11,16,16,2));a.save(p/"test.npz");export(p/"test.npz",p/"actor.h")
-            self.assertIn("INPUTS=11",(p/"actor.h").read_text())
+            p=Path(d);a=Actor(dims=(14,16,16,2));a.save(p/"test.npz");export(p/"test.npz",p/"actor.h")
+            self.assertIn("INPUTS=14",(p/"actor.h").read_text())
 if __name__=="__main__":unittest.main()

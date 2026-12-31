@@ -1,4 +1,4 @@
-"""Tests for the physical geometry approximation and the 11-input observation contract (3 floor, 6 IR, time left, weight)."""
+"""Tests for the physical geometry approximation and the 14-input observation contract (3 floor, 6 IR, time left, weight, 3 IMU)."""
 import unittest,json, tempfile
 from pathlib import Path
 import numpy as np
@@ -22,10 +22,10 @@ class SensorModel(unittest.TestCase):
     def test_actor_observation(self):
         env=Sumo(20,False)
         obs,_,_,_=env.step([[.5,-.4],[.1,.3]])
-        self.assertEqual(obs.shape,(2,11))
-        self.assertEqual(env.global_observation(0,obs).shape,(25,))
+        self.assertEqual(obs.shape,(2,14))
+        self.assertEqual(env.global_observation(0,obs).shape,(28,))
         np.testing.assert_allclose(obs[:,3:9]*6,np.round(obs[:,3:9]*6))
-        self.assertEqual(Actor.load(ROOT/'policies/seed.npz').net.dims,(11,16,16,2))
+        self.assertEqual(Actor.load(ROOT/'policies/seed.npz').net.dims,(14,12,12,2))
         self.assertEqual(len(OBS_ORDER),OBS_DIM)
         np.testing.assert_array_equal(Actor().act(obs).shape,(2,2))
         for n in (6,9,10,13):

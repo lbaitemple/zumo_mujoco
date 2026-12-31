@@ -17,7 +17,7 @@
 
 /* Five-stage curriculum */
 .course{margin-bottom:16px}.course .panel-head{align-items:flex-start;gap:16px}.course .panel-head>div{flex:1;min-width:0}.course .panel-head button{flex:none}.course .sub{margin:4px 0 0}
-.course-cards{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:10px}
+.course-cards{list-style:none;margin:12px 0 0;padding:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
 .course-cards li{display:flex;gap:11px;padding:12px;border:1px solid var(--line);border-radius:9px;background:#111b24}
 .course-cards li>div{flex:1;min-width:0;display:flex;flex-direction:column}.course-cards li>div>*{flex:none}.course-cards svg{flex:none}.course-cards strong{font-size:13px;line-height:1.35}
 .course-cards .fine{margin:3px 0 12px}.course-cards li.now,.course-main.now{border-color:var(--cyan)}.course-cards li.done{border-color:var(--accent)}
@@ -26,5 +26,4 @@
 .course-foot{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}.course-foot button{min-height:30px}
 .course label{font-size:12px;color:var(--muted);white-space:nowrap}.course .live-input{width:52px;min-height:30px;padding:3px 5px;text-align:right}
 .course-main{display:flex;align-items:center;flex-wrap:wrap;gap:8px 24px;margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:#111b24}.course-main>div{flex:1;min-width:260px}.course-main strong{font-size:13px}.course-main .fine{margin:3px 0 0}.course-main .course-state{margin:0}
-@media(max-width:1450px){.course-cards li{flex-direction:column}}
 @media(max-width:900px){.course-cards{grid-template-columns:1fr}.course-cards li{flex-direction:row}.course .panel-head{flex-wrap:wrap}}

@@ -30,7 +30,7 @@ class MatchRules(unittest.TestCase):
             self.assertTrue(done);self.assertEqual(info["winner"],0);self.assertFalse(info["timeout"])
     def test_inputs(self):
         env=Sumo(4,False);obs=env.reset(weight=1)
-        np.testing.assert_allclose(obs[:,9:],[[1,1],[1,-1]])
+        np.testing.assert_allclose(obs[:,9:11],[[1,1],[1,-1]])
         env.t=HORIZON//2-1;obs,_,_,_=env.step(np.zeros((2,2)))
         np.testing.assert_allclose(obs[:,9],[.5,.5])
     def test_weights_are_physical_and_varied(self):

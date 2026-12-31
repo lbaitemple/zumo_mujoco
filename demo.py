@@ -11,7 +11,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument("--checkpoint",type=Path,default=ROOT/"policies/seed.npz")
     p.add_argument("--opponent",choices=["idle","random","forward","rule","policy",*STAGE_KEYS],default="rule",
-                   help="none, front, left, right and bump are the curriculum stages")
+                   help="none, front, left, right, bump and fight are the curriculum stages; fight plays --opponent-checkpoint, or the checkpoint itself")
     p.add_argument("--opponent-checkpoint",type=Path)
     p.add_argument("--seed",type=int,default=70000)
     p.add_argument("--headless",action="store_true")
@@ -24,7 +24,7 @@ def main():
     frames=[];outcome="stopped"
     def tick():
         nonlocal obs,outcome
-        commanded=np.array([actor.act(obs[0]),[0,0] if stage else opponent_action(a.opponent,obs[1],rng,other)])
+        commanded=np.array([actor.act(obs[0]),(other or actor).act(obs[1]) if stage=="fight" else [0,0] if stage else opponent_action(a.opponent,obs[1],rng,other)])
         obs,r,done,info=env.step(commanded)
         frames.append({"p":env.poses().tolist(),"motor":info["applied"].tolist(),"obs":obs.tolist(),"contact":bool(info["contact"])})
         if done:

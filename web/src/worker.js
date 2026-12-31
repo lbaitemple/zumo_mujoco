@@ -4,7 +4,7 @@ import {policyBundle} from './export.js';
 import seedURL from './seed.npz?url';
 import {SENSOR_VERSION} from './proximity.js';
 import {WEIGHT_NAMES} from './match.js';
-import {STAGES,STAGE_KEYS,isStage,StageCurriculum,courseSettings} from './stages.js';
+import {STAGES,STAGE_KEYS,RIVAL_STAGE,isStage,StageCurriculum,courseSettings} from './stages.js';
 import profiles from './rewards.json';
 import {VALIDATION_TRIALS,REQUIRED_ROUNDS,validationKey,roundSeed,independentSeedAllowed,advanceQualification,requiredWins} from './validation.js';
 const send=(type,data={})=>postMessage({type,...data}), yieldNow=()=>new Promise(r=>setTimeout(r,0)), delay=ms=>new Promise(r=>setTimeout(r,ms));
@@ -17,14 +17,16 @@ function recordTrace(r,side,total,force=false){if(!activeTrace)return;const row=
 let steps=0,updates=0,episodes=0,history=[],recent=[],validation=null,preview,previewObs,previewReturn=0,previewContact=false,trainedWeights=JSON.stringify(profiles.default),settings={weights:{...profiles.default},opponent:'random',target:.9,myWeight:'random',...courseSettings()};
 // Learner's chosen weight as robot A's category, null for random.
 const weightFor=(mode,side)=>{const k=Object.keys(WEIGHT_NAMES).find(k=>WEIGHT_NAMES[k]===mode);return k===undefined?null:side===0?Number(k):0-Number(k)};
-let course=new StageCurriculum({},settings);
-// 'stages' trains on the current stage, then on random ones, and plays or tests all five in turn.
+let course=new StageCurriculum({},settings),rival=null;
+// Freezes the current network as the stage 6 opponent. Until then that stage plays the current network itself.
+const keepRival=()=>{rival=clone(actor)};
+// 'stages' trains on the current stage, then on random ones, and plays or tests all six in turn.
 const drillFor=(foe,learner)=>isStage(foe)?{stage:foe,learner}:null;
 const rng=new RNG(31221),makeCritic=()=>randomNet([14+actor.dims[0],64,64,1],rng);
 function report(extra={}){send('stats',{steps,updates,episodes,dims:actor.dims,bestRate,bestKey,validation,history,qualification,validationSerial,recent:counts(recent),backend,course:course.summary(),...extra})}
 function counts(a){return {wins:a.filter(x=>x==='win').length,losses:a.filter(x=>x==='loss').length,draws:a.filter(x=>x==='draw').length}}
 function result(w,side){return w===null?'draw':w===side?'win':'loss'}
-function command(o,i,mode,r){return opponent(mode,o[i].slice(0,actor.dims[0]),r,()=>act(seedActor,o[i].slice(0,seedActor.dims[0])))}
+function command(o,i,mode,r){if(mode===STAGE_KEYS[RIVAL_STAGE])return act(rival||actor,o[i].slice(0,actor.dims[0]));return opponent(mode,o[i].slice(0,actor.dims[0]),r,()=>act(seedActor,o[i].slice(0,seedActor.dims[0])))}
 function actions(a,o,side,mode,r){const out=[];out[side]=a;out[1-side]=command(o,1-side,mode,r);return out}
 function status(text){send('status',{text,busy})}
 function setBusy(b,text){busy=b;abort=false;status(text)}
@@ -38,12 +40,12 @@ function disposeOpt(){optimizer?.dispose();optimizer=null}
 function resetBest(){best=null;bestRate=-1;bestKey='';validation=null;history=[];qualification=[]}
 async function evaluate(a,mode,trials,seed,w,label,display=false,learnerWeight='random'){
  const arena=new Arena(core,seed);let wins=0,losses=0,draws=0,contacts=0,returns=0,timeWins=0;const byStage={},byWeight=Object.fromEntries(Object.values(WEIGHT_NAMES).map(k=>[k,{wins:0,trials:0}]));
- // A test takes the five stages in turn; the 500-match check uses the same mix as main training.
+ // A test takes the six stages in turn, shifting sides each round so every stage gets both; the 500-match check uses the same mix as main training.
  const mainTraining=new StageCurriculum({index:STAGE_KEYS.length},settings);const progressType=display?'testProgress':'validationProgress';
  const progress=()=>send(progressType,{done:wins+losses+draws,trials,wins,losses,draws,opponent:mode,seed,label,steps,round:display?null:qualification.length+1,winRate:(wins+losses+draws)?wins/(wins+losses+draws):null});
  progress();
  try{for(let n=0;n<trials&&!abort;n++){
-  const side=n%2,rng=new RNG(seed+1000000+n);const pick=mode!=='stages'?mode:display?STAGE_KEYS[n%STAGE_KEYS.length]:mainTraining.pick(rng),foe=pickOpponent(pick==='match'?'mixed':pick,rng);let obs=arena.reset(false,seed+n,weightFor(learnerWeight,side),drillFor(foe,side)),r,ret=0,hit=false;const group=byWeight[WEIGHT_NAMES[Math.sign(obs[side][10])]],drill=isStage(foe)?byStage[foe]??={wins:0,trials:0}:null;beginTrace(display?"Independent test":"Validation",side,mode,arena.limit);
+  const side=(n+(mode==='stages'&&display?Math.floor(n/STAGE_KEYS.length):0))%2,rng=new RNG(seed+1000000+n);const pick=mode!=='stages'?mode:display?STAGE_KEYS[n%STAGE_KEYS.length]:mainTraining.pick(rng),foe=pickOpponent(pick==='match'?'mixed':pick,rng);let obs=arena.reset(false,seed+n,weightFor(learnerWeight,side),drillFor(foe,side)),r,ret=0,hit=false;const group=byWeight[WEIGHT_NAMES[Math.sign(obs[side][10])]],drill=isStage(foe)?byStage[foe]??={wins:0,trials:0}:null;beginTrace(display?"Independent test":"Validation",side,mode,arena.limit);
   while(!arena.done&&!abort){r=arena.step(actions(act(a,obs[side].slice(0,a.dims[0])),obs,side,foe,rng),w);obs=r.obs;ret+=r.rewards[side];hit||=r.contact;recordTrace(r,side,ret);if(r.t%16===0||r.done)show(r,side,ret,hit);if(r.t%24===0)await yieldNow()}
   flushTrace();if(abort)break;const s=result(r.winner,side);group.trials++;if(drill)drill.trials++;if(s==='win'){wins++;group.wins++;if(drill)drill.wins++;if(r.timeout)timeWins++}else if(s==='loss')losses++;else draws++;contacts+=Number(hit);returns+=ret;
   progress();if(display)show(r,side,ret,hit);else status('Validation '+(qualification.length+1)+'/'+REQUIRED_ROUNDS+' · '+(n+1)+' / '+trials+' matches');
@@ -82,8 +84,9 @@ async function train(c){
  const nextMatch=e=>{const foe=staged?course.pick(rng):cfg.opponent;e.opp=pickOpponent(foe==='match'?'mixed':foe,rng);e.obs=e.ar.reset(false,null,null,drillFor(e.opp,e.side));e.ret=0;e.contact=false;e.trace=null};
  try{
   if(!optimizer||optimizer.lr!==lr||cfg.backend!==backend&&cfg.backend!=='auto'){disposeOpt();backend=await selectBackend(cfg.backend);optimizer=new PPO(actor,critic,lr)}
+  if(!rival&&(cfg.opponent===STAGE_KEYS[RIVAL_STAGE]||staged&&course.index>=RIVAL_STAGE))keepRival();
   report();
-  // The five stages come first; the 500-match rounds start once all are passed.
+  // The six stages come first; the 500-match rounds start once all are passed.
   let targetReached=staged&&!course.finished?false:await validate(cfg);
   if(abort)return;
   if(targetReached){send('notice',{text:'QUALIFIED: all three 500-match rounds passed. Save champion and run independent test.'});return}
@@ -101,7 +104,7 @@ async function train(c){
     e.contact||=r.contact;e.obs=r.obs;
     if(i===0){if(!e.trace){e.trace=beginTrace("Training arena 1",e.side,cfg.opponent,e.ar.limit)}else if(e.trace!==activeTrace){flushTrace();activeTrace=e.trace;send("traceStart",{id:activeTrace.id,mode:activeTrace.mode,side:activeTrace.side,opponent:activeTrace.opponent,maxSeconds:activeTrace.maxSeconds,dt:CONTROL_DT});send("traceSteps",{id:activeTrace.id,rows:activeTrace.all})}recordTrace(r,e.side,e.ret);if(r.t%8===0||r.done||r.t===1)show(r,e.side,e.ret,e.contact)}
     if(r.done){recent.push(result(r.winner,e.side));recent=recent.slice(-100);episodes++;
-     if(staged&&course.record(isStage(e.opp)?e.opp:'match',r.winner===e.side)){const n=course.index;send('notice',{text:'Stage '+n+' passed ('+STAGES[n-1].label.toLowerCase()+'). '+(course.finished?'All five stages passed. Main training starts: every try is now a random stage or a full match.':'Next: stage '+(n+1)+', '+STAGES[n].label.toLowerCase()+'.')})}
+     if(staged&&course.record(isStage(e.opp)?e.opp:'match',r.winner===e.side,r.t)){const n=course.index;if(n===RIVAL_STAGE)keepRival();send('notice',{text:'Stage '+n+' passed ('+STAGES[n-1].label.toLowerCase()+'). '+(course.finished?'All six stages passed. Main training starts: every try is now a random stage or a full match.':'Next: stage '+(n+1)+', '+STAGES[n].label.toLowerCase()+(n===RIVAL_STAGE?', against a copy of this network.':'.'))})}
      e.side=1-e.side;nextMatch(e)}
    }
    if(t%8===0)await yieldNow()
@@ -122,13 +125,13 @@ async function download(kind,cfg){
  if(kind==='tested'){if(!tested)throw Error('Complete an independent test first.');send('download',{name:'zumo_policy_export.zip',mime:'application/zip',data:policyBundle(tested.actor,tested.result,tested.target,tested.weights)});return}
  if(kind==='best'&&!best)throw Error('No completed validation yet. Train first.');
  const qualified=qualification.length===REQUIRED_ROUNDS&&bestKey===validationKey(cfg?getConfig(cfg):settings);
- if(kind==='json'){const current=cfg?getConfig(cfg):settings;const saved={format:'zumo-browser-ppo-v1',sensorVersion:SENSOR_VERSION,matchSeconds:MATCH_SECONDS,controlDt:CONTROL_DT,actor:toJSON(actor),critic:toJSON(critic),best:best?toJSON(best):null,bestRate,bestKey,validationSerial,course:course.state(),steps,updates,episodes,trainedWeights:JSON.parse(trainedWeights),weights:current.weights,opponent:current.opponent,target:current.target,history,validation,ui:Object.fromEntries(['backend','budget','envs','rollout','epochs','lr','validationTrials','validationEvery','trials','seed','policy','stopAtTarget','passRates','matchShare'].filter(k=>current[k]!==undefined).map(k=>[k,current[k]]))};send('download',{name:'zumo_checkpoint.json',mime:'application/json',data:JSON.stringify(saved)})}
+ if(kind==='json'){const current=cfg?getConfig(cfg):settings;const saved={format:'zumo-browser-ppo-v1',sensorVersion:SENSOR_VERSION,matchSeconds:MATCH_SECONDS,controlDt:CONTROL_DT,actor:toJSON(actor),critic:toJSON(critic),best:best?toJSON(best):null,bestRate,bestKey,validationSerial,course:course.state(),rival:rival?toJSON(rival):null,steps,updates,episodes,trainedWeights:JSON.parse(trainedWeights),weights:current.weights,opponent:current.opponent,target:current.target,history,validation,ui:Object.fromEntries(['backend','budget','envs','rollout','epochs','lr','validationTrials','validationEvery','trials','seed','policy','stopAtTarget','passRates','matchShare'].filter(k=>current[k]!==undefined).map(k=>[k,current[k]]))};send('download',{name:'zumo_checkpoint.json',mime:'application/json',data:JSON.stringify(saved)})}
  else send('download',{name:kind==='best'?(qualified?'champion.npz':'best.npz'):'latest.npz',mime:'application/octet-stream',data:writeNPZ(kind==='best'&&!qualified?best:actor)})
 }
 async function loadCheckpoint(data,name){
  let newA,newC,newBest=null,s=null;if(name.toLowerCase().endsWith('.npz')){newA=readNPZ(data);newC=randomNet([14+newA.dims[0],64,64,1],rng)}
- else{s=JSON.parse(new TextDecoder().decode(data));if(s.format!=='zumo-browser-ppo-v1'||s.sensorVersion!==SENSOR_VERSION)throw Error('Incompatible checkpoint sensor model. Start with the bundled 11-input seed or import an 11-input NPZ.');newA=fromJSON(s.actor,true);newC=fromJSON(s.critic,false);if(newC.dims[0]!==14+newA.dims[0])throw Error('Critic input mismatch');if(s.best)newBest=fromJSON(s.best,true);if(newBest&&newBest.dims.join(',')!==newA.dims.join(','))throw Error('Best actor mismatch');settings=getConfig({weights:s.weights,opponent:s.opponent,target:s.target,...s.ui?.passRates&&{passRates:s.ui.passRates},...s.ui?.matchShare!==undefined&&{matchShare:s.ui.matchShare}})}
- const compatible=s?.matchSeconds===MATCH_SECONDS&&s?.controlDt===CONTROL_DT;if(s&&!compatible){newC=randomNet([14+newA.dims[0],64,64,1],rng);newBest=null}disposeOpt();trainedWeights=JSON.stringify(s?.trainedWeights||settings.weights);actor=newA;critic=newC;steps=compatible?number(s.steps,0,1e12,'steps'):0;updates=compatible?number(s.updates,0,1e12,'updates'):0;episodes=compatible?number(s.episodes,0,1e12,'episodes'):0;recent=[];course=new StageCurriculum(compatible?s.course:{},settings);resetBest();validationSerial=compatible&&Number.isSafeInteger(s.validationSerial)&&s.validationSerial>=0?s.validationSerial:validationSerial;if(s&&newBest){best=newBest;bestRate=number(s.bestRate,0,1,'best rate',false);bestKey=String(s.bestKey);history=Array.isArray(s.history)?s.history.filter(x=>Number.isFinite(x.steps)&&Number.isFinite(x.rate)&&Number.isFinite(x.best)).slice(-100):[];if(s.validation?.complete&&Number.isFinite(s.validation.winRate)&&s.validation.matchSeconds===MATCH_SECONDS)validation=s.validation}
+ else{s=JSON.parse(new TextDecoder().decode(data));if(s.format!=='zumo-browser-ppo-v1'||s.sensorVersion!==SENSOR_VERSION)throw Error('Incompatible checkpoint sensor model. Start with the bundled 14-input seed or import a 14- or 11-input NPZ.');newA=fromJSON(s.actor,true);newC=fromJSON(s.critic,false);if(newC.dims[0]!==14+newA.dims[0])throw Error('Critic input mismatch');if(s.best)newBest=fromJSON(s.best,true);if(newBest&&newBest.dims.join(',')!==newA.dims.join(','))throw Error('Best actor mismatch');settings=getConfig({weights:s.weights,opponent:s.opponent,target:s.target,...s.ui?.passRates&&{passRates:s.ui.passRates},...s.ui?.matchShare!==undefined&&{matchShare:s.ui.matchShare}})}
+ const compatible=s?.matchSeconds===MATCH_SECONDS&&s?.controlDt===CONTROL_DT;if(s&&!compatible){newC=randomNet([14+newA.dims[0],64,64,1],rng);newBest=null}disposeOpt();trainedWeights=JSON.stringify(s?.trainedWeights||settings.weights);actor=newA;critic=newC;steps=compatible?number(s.steps,0,1e12,'steps'):0;updates=compatible?number(s.updates,0,1e12,'updates'):0;episodes=compatible?number(s.episodes,0,1e12,'episodes'):0;recent=[];course=new StageCurriculum(compatible?s.course:{},settings);rival=compatible&&s.rival?fromJSON(s.rival,true):null;resetBest();validationSerial=compatible&&Number.isSafeInteger(s.validationSerial)&&s.validationSerial>=0?s.validationSerial:validationSerial;if(s&&newBest){best=newBest;bestRate=number(s.bestRate,0,1,'best rate',false);bestKey=String(s.bestKey);history=Array.isArray(s.history)?s.history.filter(x=>Number.isFinite(x.steps)&&Number.isFinite(x.rate)&&Number.isFinite(x.best)).slice(-100):[];if(s.validation?.complete&&Number.isFinite(s.validation.winRate)&&s.validation.matchSeconds===MATCH_SECONDS)validation=s.validation}
  send('config',{weights:settings.weights,opponent:settings.opponent,target:settings.target,ui:s?.ui});resetPreview();report();send('loaded',{name});send('notice',{text:s&&!compatible?'Previous-duration checkpoint: actor retained; critic, counters and validation reset for 150-second matches.':'Checkpoint loaded. Adam and the three-round qualification start fresh.'})
 }
 onmessage=async({data:m})=>{
@@ -145,7 +148,7 @@ onmessage=async({data:m})=>{
   else if(m.type==='reset'){if(m.config)apply(m.config);resetPreview()}
   else if(m.type==='download')await download(m.kind,m.config);
   else if(m.type==='load')await loadCheckpoint(m.data,m.name);
-  else if(m.type==='restart'){disposeOpt();trainedWeights=JSON.stringify(settings.weights);actor=clone(seedActor);critic=makeCritic();steps=updates=episodes=0;recent=[];course=new StageCurriculum({},settings);resetBest();resetPreview();report();send('loaded',{name:'Bundled seed policy'})}
+  else if(m.type==='restart'){disposeOpt();trainedWeights=JSON.stringify(settings.weights);actor=clone(seedActor);critic=makeCritic();steps=updates=episodes=0;recent=[];course=new StageCurriculum({},settings);rival=null;resetBest();resetPreview();report();send('loaded',{name:'Bundled seed policy'})}
  }catch(e){send('error',{text:e.message||String(e)})}
  finally{flushTrace();busy='idle';status(abort?'Paused · committed weights retained':'Ready');abort=false}
 };

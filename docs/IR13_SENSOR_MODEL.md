@@ -1,6 +1,6 @@
 # Zumo 32U4 sensor model
 
-The 11-input actor (three floor sensors, six IR readings, match time left and weight category) uses the Pololu 32U4 arrangement rather than three virtual directional range sensors. Reference: [Pololu front sensor array](https://www.pololu.com/docs/0J63/3.5) and [proximity sensing](https://www.pololu.com/docs/0J63/3.6).
+The 14-input actor (three floor sensors, six IR readings, match time left, weight category and three IMU readings) uses the Pololu 32U4 arrangement rather than three virtual directional range sensors. Reference: [Pololu front sensor array](https://www.pololu.com/docs/0J63/3.5) and [proximity sensing](https://www.pololu.com/docs/0J63/3.6).
 
 | Index | Input | Normalization |
 |---:|---|---|
@@ -10,8 +10,11 @@ The 11-input actor (three floor sensors, six IR readings, match time left and we
 | 7–8 | Right receiver, left/right LED group | count / 6 |
 | 9 | Match time left | 1 at the start, 0 at 150 s |
 | 10 | Weight category | +1 heavier, 0 equal, −1 lighter than the opponent |
+| 11 | Forward acceleration | m/s² / 3, positive when pushed or driven forward |
+| 12 | Sideways acceleration | m/s² / 3, positive to the left |
+| 13 | Turn rate | rad/s / 10, positive turning left (counter-clockwise from above) |
 
-Actor: 11–16–16–2; centralized critic: 25–64–64–1 (14 privileged pose/velocity values plus 11 actor values). Version 5 also fed track speeds and previous commands to the actor (13 inputs); they were removed because they need encoder calibration on the robot. Default control rate remains 10 Hz; match length remains 150 s. Existing reward and three-round validation logic are unchanged.
+Actor: 14–12–12–2; centralized critic: 28–64–64–1 (14 privileged pose/velocity values plus 14 actor values). Version 5 also fed track speeds and previous commands to the actor (13 inputs); they were removed because they need encoder calibration on the robot. Default control rate remains 10 Hz; match length remains 150 s. Existing reward and three-round validation logic are unchanged.
 
 ## Geometry and optics assumptions
 
@@ -21,9 +24,23 @@ The model samples the four outward-facing edges of the opponent's planar envelop
 
 The browser animation distinguishes the four transmitters (orange/violet groups) and three blue receivers. Direction lines are not range readings.
 
+## IMU
+
+Each reading is the average over one 0.1 s decision, in the robot's own frame, clipped to −1…+1. The `imu` block in `sensor_geometry.json` sets how it is simulated:
+
+| Setting | Values (forward, left, turn) | Meaning |
+|---|---|---|
+| `scale` | 3 m/s², 3 m/s², 10 rad/s | reading that gives 1 |
+| `noise` | 0.4, 0.4, 0.05 | random error, new every decision |
+| `offset` | 0.15, 0.15, 0.02 | leftover zero error, fixed for a match |
+| `gain_error` | 5% | size error, fixed for a match |
+| `memory` | 0.7, 0.7, 0 | how much of the last acceleration reading carries over |
+
+The memory is there because the network has none: a push lasts one or two decisions, and the carry-over keeps it visible for about half a second. The robot program does the same calculation with the same numbers, so change both together (`include/imu.h` in the robot project). Noise and offset values are estimates, not measurements from a Zumo.
+
 ## Policy compatibility and deployment
 
-The new bundled actor is an **untrained seed**. Old 6/9/10/13-input NPZ and JSON checkpoints are rejected because the inputs changed. Native full checkpoints must carry sensor-model version `zumo32u4-ir9-time-weight-v1`. Use a fresh training run, not previous validation results. For real hardware, map Pololu's six receiver-group counts to the exact order above; normalize by 6 for the default six brightness settings. Recalibrate floor and proximity responses and test inference vectors before operating hardware. Exported C++ is inference only, not motor-control firmware.
+The bundled seed is **untrained**. An 11-input NPZ actor from the previous version loads with three added IMU inputs at zero weight. 11-input JSON checkpoints and all 6/9/10/13-input files are rejected because the inputs changed. Native full checkpoints must carry sensor-model version `zumo32u4-ir9-time-weight-imu-v1`. Use a fresh training run, not previous validation results. For real hardware, map Pololu's six receiver-group counts to the exact order above; normalize by 6 for the default six brightness settings. Recalibrate floor and proximity responses and test inference vectors before operating hardware. Exported C++ is inference only, not motor-control firmware.
 
 ## Checks
 

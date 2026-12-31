@@ -4,6 +4,7 @@ import '@tensorflow/tfjs-backend-webgpu';
 import {RNG,clip} from './physics.js';
 import {OBS_DIM} from './proximity.js';
 const keys=['W0','b0','W1','b1','W2','b2'];
+const NO_IMU_INPUTS=11;
 let nextId=0;
 const size=s=>s.reduce((a,b)=>a*b,1);
 const looks=(dims)=>dims[0]===OBS_DIM&&dims.length===4&&dims[3]===2&&dims.slice(1,3).every(n=>Number.isInteger(n)&&n>=1&&n<=128);
@@ -29,7 +30,9 @@ export function readNPZ(buffer){
  if(buffer.byteLength>4e6)throw Error('Actor NPZ exceeds 4 MB');
  const entries=unzipSync(new Uint8Array(buffer),{filter:file=>file.originalSize<=200100});
  const p={};for(const k of [...keys,'logstd']){if(!entries[k+'.npy'])throw Error('Missing actor array '+k);p[k]=npy(entries[k+'.npy'])}
- const dims=[p.W0.shape[0],p.W0.shape[1],p.W1.shape[1],p.W2.shape[1]];if(!looks(dims))throw Error('Expected a '+OBS_DIM+'-input actor (3 floor, 6 IR, time left, weight). 6/9/10/13-input policies are incompatible.');
+ // Older policies without the IMU: same first 11 inputs, so give the new ones zero weight.
+ if(p.W0.shape[0]===NO_IMU_INPUTS){const data=new Float32Array(OBS_DIM*p.W0.shape[1]);data.set(p.W0.data);p.W0={shape:[OBS_DIM,p.W0.shape[1]],data}}
+ const dims=[p.W0.shape[0],p.W0.shape[1],p.W1.shape[1],p.W2.shape[1]];if(!looks(dims))throw Error('Expected a '+OBS_DIM+'-input actor (3 floor, 6 IR, time left, weight, 3 IMU). 6/9/10/13-input policies are incompatible.');
  for(let i=0;i<3;i++){if(p['W'+i].shape.join(',')!==[dims[i],dims[i+1]].join(',')||p['b'+i].shape.join(',')!==String(dims[i+1]))throw Error('Actor shape mismatch')}
  if(p.logstd.shape.join(',')!=='2')throw Error('Expected two log standard deviations');
  return {dims,p:Object.fromEntries(keys.map(k=>[k,p[k].data])),logstd:p.logstd.data}

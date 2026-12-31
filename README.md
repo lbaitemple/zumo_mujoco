@@ -1,6 +1,10 @@
-> **Dashboard v8 (five-stage curriculum):** the robot can now learn in five stages: alone, opponent in front, on the left, on the right, then bumped from the side or behind. See [Five-stage curriculum](#five-stage-curriculum). The network is unchanged, so v7 policies still load.
+> **Dashboard v11 (smaller network):** the default network is now 14 → 12 → 12 → 2. It plays like the 16-wide one and leaves room on the robot for a recorder of real hits. See [Recording real hits](#recording-real-hits). 16-wide policies still load in the lab, but no longer fit on the robot next to the recorder.
 
-> **11 inputs:** an 11 → 16 → 16 → 2 actor: three floor sensors, six IR readings, match time left, and whether this robot is heavier, equal or lighter. No encoder calibration, and it fits the Zumo 32U4. Older 6/9/10/13-input checkpoints are incompatible. See the [sensor guide](docs/IR13_SENSOR_MODEL.md) and [match rules](#match-rules).
+> **Dashboard v10 (IMU):** the network now also gets the Zumo's IMU: forward acceleration, sideways acceleration and turn rate. Older 11-input `.npz` policies still load; their three IMU weights start at zero. See [What the IMU adds](#what-the-imu-adds).
+
+> **Dashboard v9 (six-stage curriculum):** the robot can learn in six stages: alone, opponent in front, on the left, on the right, bumped from the side or behind, then against a copy of itself that fights back. You set the pass marks. See [Six-stage curriculum](#six-stage-curriculum).
+
+> **14 inputs:** a 14 → 12 → 12 → 2 actor: three floor sensors, six IR readings, match time left, whether this robot is heavier, equal or lighter, and three IMU readings. No encoder calibration, and it fits the Zumo 32U4. Older 6/9/10/13-input checkpoints are incompatible. See the [sensor guide](docs/IR13_SENSOR_MODEL.md) and [match rules](#match-rules).
 
 > **Dashboard qualification:** browser training requires three consecutive 500-match passes on a frozen actor, default 90%. Training auto-continues after failures. See [qualification and update guide](docs/QUALIFICATION_V4.md).
 
@@ -24,8 +28,8 @@ motor/sensor calibration and hardware safety still need validation.
 | Component | Design |
 |---|---|
 | Simulator | MuJoCo rigid-body chassis contacts, CPU workers |
-| Actor | 11 → 16 → 16 → 2 by default; continuous left/right motor commands |
-| Critic | 25 → 64 → 64 → 1, centralized privileged state |
+| Actor | 14 → 12 → 12 → 2 by default; continuous left/right motor commands |
+| Critic | 28 → 64 → 64 → 1, centralized privileged state |
 | Training | PyTorch PPO, curriculum, frozen historical opponent pool |
 | Devices | NVIDIA CUDA, CPU, experimental Apple Metal/MPS |
 | Evaluation | deterministic actor; independent seeds; wins/losses/draws |
@@ -89,7 +93,7 @@ Open the HTML file in your browser, or omit `--headless` on supported viewers.
 
 ## 3. Fine-tune PPO
 
-Use the new deterministic untrained seed, or import a compatible **11-input** actor trained with this sensor model. Previous 6/9/10/13-input checkpoints have different feature semantics and are rejected. The trainer can widen hidden layers of a 9-input actor but cannot shrink them. Native full resumes additionally check the sensor-model version.
+Use the new deterministic untrained seed, or import a compatible **14-input** actor trained with this sensor model. An 11-input `.npz` actor from the previous version also loads: it gets three IMU inputs with zero weights, so it behaves as before until you train it. Browser JSON checkpoints from the 11-input version and all 6/9/10/13-input checkpoints are rejected. The trainer can widen hidden layers of a 9-input actor but cannot shrink them. Native full resumes additionally check the sensor-model version.
 
 **Windows RTX 4090** (single-line command works in PowerShell):
 
@@ -104,7 +108,7 @@ python train.py --device cpu --init policies/seed.npz --phase target --steps 100
 ```
 
 For the Mac use `--device mps` only after verifying and smoke-testing MPS.
-Use `--phase stages` for the [five-stage curriculum](#five-stage-curriculum), or
+Use `--phase stages` for the [six-stage curriculum](#six-stage-curriculum), or
 `--phase auto --steps 15000000` for the older schedule of harder opponents.
 Use a fresh output directory, and omit `--stop-at-target` if you want all stages.
 Train.py is an alias for the same trainer as train_gpu.py. The update count is
@@ -197,14 +201,15 @@ the architecture and rewards.
 
 ## Files and data
 
-- policies/seed.npz — untrained deterministic 11-input actor; see its provenance.
-- policies/trained.npz — trained 11 → 16 → 16 → 2 actor; see [policies/README.md](policies/README.md).
+- policies/seed.npz — untrained deterministic 14-input actor; see its provenance.
+- policies/trained.npz — trained 14 → 12 → 12 → 2 actor; see [policies/README.md](policies/README.md).
+- policies/imu_experiment.npz — a 16-wide version that uses the IMU, for experiments in the lab; see [What the IMU adds](#what-the-imu-adds).
 - ring_markings.json — brown starting lines and black border text. Edit it, then run `python scripts/build_ring.py` and rebuild the browser lab (`cd web && npm ci && npm run build`).
 - ring.py — what the floor sensors read on that ring; web/src/ring.js is the browser copy.
 - models/sumo.xml — MuJoCo physical plant; models/ring.png is its ring picture, made by scripts/build_ring.py.
 - environment.py — observation, motor mapping, reward, terminal conditions.
 - ppo.py / gpu_ppo.py — deterministic actor and PPO/GAE.
-- stages.py / curriculum_stages.json — the five-stage curriculum and its settings.
+- stages.py / curriculum_stages.json — the six-stage curriculum and its settings.
 - curriculum.py / sim_pool.py — opponent schedule and physics worker processes.
 - train.py / evaluate.py / test.py — primary lab interfaces.
 - ZumoPPO_platformio/ — the robot program for VS Code, with the weights of policies/trained.npz.
@@ -256,7 +261,7 @@ Each match picks one weight category at random: the learner is heavier, equal or
 
 The time penalty does not apply to the lighter robot, because time is on its side. All three categories share one actor and one reward function.
 
-## Five-stage curriculum
+## Six-stage curriculum
 
 The other robot is the obstacle. Each try ("drill") puts it in a known place around the learner, wherever the learner happens to be and whichever way it faces.
 
@@ -267,17 +272,20 @@ The other robot is the obstacle. Each try ("drill") puts it in a known place aro
 | 3 `left` | Standing 45–135° to the left | pushes it out within 30 s |
 | 4 `right` | Standing 45–135° to the right | pushes it out within 30 s |
 | 5 `bump` | Starts right beside or behind it (60–180°), rams it three times, then stops | survives and pushes it out within 60 s |
+| 6 `fight` | A frozen copy of the network that had just passed stage 5, driving and pushing back; starts in any direction | pushes it out within 60 s, or, when lighter, is still on the ring after 60 s |
 
-The learner moves on when its last 100 tries in the current stage reach the stage's pass mark. The marks start at 85%, or 75% in stage 5, where even a well-trained policy reaches only about 82%. **You can set each mark yourself**, also while training runs. 30% of tries repeat earlier stages, so the learner does not forget them.
+The learner moves on when its last 100 tries in the current stage reach the stage's pass mark. The marks start at 85%; at 75% in stage 5, where even a well-trained policy reaches only about 82%; and at 50% in stage 6, because a network meets its equal there and an undecided fight does not count as a pass. **You can set each mark yourself**, also while training runs. 30% of the training time repeats earlier stages, so the learner does not forget them. It is a share of time, not of tries: fights last much longer than drills and would otherwise crowd them out.
 
-After stage 5 comes **main training**: every try is one of the five stages picked at random, or a full match against a random opponent. *Full matches* sets that share (50% to start; 0% means random stages only). The 500-match check during main training uses the same mix, and each card shows how its stage is doing now.
+The stage 6 opponent is frozen when stage 5 is passed and does not change after that. *Browser checkpoint (.json)* keeps it; the Python trainer writes it to `rival.npz`. **Watch** and the independent test before that moment play the current network against itself.
+
+After stage 6 comes **main training**: every try is one of the six stages picked at random, or a full match against a random opponent. *Full matches* sets that share of the time (50% to start; 0% means random stages only), and the six stages share the rest equally. The 500-match check during main training uses the same mix, and each card shows how its stage is doing now.
 
 Weights, reward and network are the same as in full matches, with two differences:
 
 - Alone in stage 1 there is nothing to approach or push, so those terms are zero and a small search reward pays for driving and for turning steadily one way.
 - A try that runs out of time is cut short, not lost. Training estimates what would have come next instead of giving a draw penalty.
 
-**In the browser:** choose **Train the five stages**. **Watch** on a card plays that stage. To test, set the opponent to *All five stages* or to one stage; the result lists each stage separately. *Browser checkpoint (.json)* keeps the pass marks and the progress.
+**In the browser:** choose **Train the six stages**. **Watch** on a card plays that stage. To test, set the opponent to *All six stages* or to one stage; the result lists each stage separately. *Browser checkpoint (.json)* keeps the pass marks and the progress.
 
 **In Python:**
 
@@ -287,11 +295,11 @@ python test.py --checkpoint runs/stages/latest.npz --opponent stages --trials 50
 python demo.py --checkpoint runs/stages/latest.npz --opponent bump
 ```
 
-`--pass-rate 0.8` sets one mark for all stages, `--pass-rate 0.85 0.85 0.85 0.85 0.7` one for each, and `--match-share 0.3` the share of full matches in main training. All three also work with `--resume`. `--phase left` trains one stage only. All other settings are in `curriculum_stages.json`; copy it to `web/src/` and rebuild the site if you change it.
+`--pass-rate 0.8` sets one mark for all stages, `--pass-rate 0.85 0.85 0.85 0.85 0.7 0.45` one for each, and `--match-share 0.3` the share of full matches in main training. All three also work with `--resume`. `--phase left` trains one stage only. All other settings are in `curriculum_stages.json`; copy it to `web/src/` and rebuild the site if you change it.
 
 ### Does it help?
 
-Six runs from the untrained seed, about 1.35 million steps each: three with the stages first and three with full matches only. Averages over the three seeds, 100 tries per cell and seed (lowest to highest seed in brackets):
+Measured for the first five stages. Six runs from the untrained seed, about 1.35 million steps each: three with the stages first and three with full matches only. Averages over the three seeds, 100 tries per cell and seed (lowest to highest seed in brackets):
 
 | Test | Stages first | Matches only |
 |---|---|---|
@@ -301,4 +309,27 @@ Six runs from the untrained seed, about 1.35 million steps each: three with the 
 
 The stages teach the skills they practise. They made no clear difference to full-match wins, where the seed mattered more.
 
-The robot has no sensor for a hit from behind: its IR sensors look forward and to the sides, and the bump is not one of the 11 inputs. It can only learn to keep turning until it sees the attacker.
+**Stage 6:** two more runs from the untrained seed passed all six stages after about 770,000 and 870,000 steps. Comparing each network just before and just after stage 6 (120 tries per cell) showed no clear change in full-match wins: 66% to 68%, and 64% to 64%. Against its own copy the already trained `policies/trained.npz` passes 44% of the fights. Treat stage 6 as a harder test and a base for longer training, not as a proven gain.
+
+The IR sensors look forward and to the sides, so a hit from behind is felt only through the IMU.
+
+### What the IMU adds
+
+The IMU is in the simulator, the browser lab, the exporter and the robot program. **`policies/trained.npz` does not use it yet:** its IMU weights are zero, because no version that used the IMU did better. More training can change those weights.
+
+These tests were made with 16-wide networks. `policies/imu_experiment.npz` does use the IMU, mostly the turn rate. It was taught to go along with a turn while pushing, then trained for 1,200,000 more steps. 200 tries per cell, same unseen seed:
+
+| Test | Without the IMU (now `trained.npz`, then 16 wide) | `imu_experiment.npz` | The same, IMU switched off |
+|---|---|---|---|
+| Full matches against forward and rule-based, average of all weights | 68% | 67% | 64% |
+| Stage 5, bumped from the side or behind | 77% | 65% | 72% |
+| Stage 6, opponent fights back | 37% | 38% | 36% |
+| Time to face the opponent, robot program in a separate rough simulation | 1.2 s | 2.4 s | 1.0 s |
+
+Also tried without a gain: training from the untrained seed with the IMU, training on bumps only, a teacher that knew where each hit came from, and turn-rate corrections added by hand. Even perfect knowledge of the attacker's side did not raise the stage 5 score, because most of those failures happen while pushing, after the robot has turned around.
+
+A simulated IMU is only as good as the simulated collisions, so the next step is to compare them with real ones.
+
+### Recording real hits
+
+The robot program records the IMU around the hardest hits, about 0.5 s each: up to three from behind and two others. Hold the start button for 2 seconds for a hit test: the motors stay off while you hit the robot from behind or from any side. Afterwards connect USB **before** switching the robot off and send `r` in the serial monitor. Details: [ZumoPPO_platformio/README.md](ZumoPPO_platformio/README.md).

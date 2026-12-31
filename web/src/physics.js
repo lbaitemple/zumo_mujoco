@@ -1,7 +1,7 @@
 import loadMujoco from '@mujoco/mujoco';
 import wasmURL from '@mujoco/mujoco/mujoco.wasm?url';
 import xml from './sumo.xml?raw';
-import {proximity} from './proximity.js';
+import {proximity,IMU} from './proximity.js';
 import {RADIUS as R,LINES,floorBrightness} from './ring.js';
 const TAU=2*Math.PI, MAX=.30, HALF=.0425, MOTOR_GAIN=8; // see environment.py
 import {HORIZON,WEIGHT_DIFFERENCE} from "./match.js";
@@ -65,6 +65,9 @@ export class Arena{
   this.traction=[0,1].map(()=>this.randomize?this.rng.uniform(.8,1.2):1);
   this.latency=[0,1].map(()=>this.randomize&&this.rng.next()<.12);
   // How bright brown looks to an IR floor sensor varies with paint and light.
+  // Forward and left acceleration (m/s2) and turn rate (rad/s), what is left of the IMU's offset, its scale error.
+  this.motion=[[0,0,0],[0,0,0]];this.felt=[[0,0,0],[0,0,0]];const vary=(mean,spread)=>[0,1].map(()=>[0,1,2].map(k=>this.randomize?mean+spread(k)*this.rng.normal():mean));
+  this.imuOffset=vary(0,k=>IMU.offset[k]);this.imuGain=vary(1,()=>IMU.gain_error);
   const [dim,bright]=LINES.brightness_range;this.brown=this.randomize?this.rng.uniform(dim,bright):(dim+bright)/2;
   const [least,most]=WEIGHT_DIFFERENCE,drawn=this.randomize?Math.floor(this.rng.next()*3)-1:0,difference=this.randomize?this.rng.uniform(least,most):(least+most)/2,category=weight??drawn;
   this.weight=[category,0-category];this.ratio=this.weight.map(x=>1+x*difference/2);this.setMass();
@@ -88,9 +91,12 @@ export class Arena{
   const poses=this.poses();
   return poses.map((pose,i)=>{
    const flo=floor(pose,this.brown),prox=proximity(pose,poses[1-i]);
-   return flo.map(x=>this.randomize?clip(x+.015*this.rng.normal(),0,1):x).concat(prox,[1-(this.clock+this.t)/HORIZON,this.weight[i]])
+   return flo.map(x=>this.randomize?clip(x+.015*this.rng.normal(),0,1):x).concat(prox,[1-(this.clock+this.t)/HORIZON,this.weight[i],...this.imu(i)])
   })
  }
+ // Average acceleration and turn rate over the last control step, as the robot reads them.
+ // A push fades out over a few steps instead of vanishing after one: the actor has no memory.
+ imu(i){return this.felt[i]=this.motion[i].map((x,k)=>IMU.memory[k]*this.felt[i][k]+x*this.imuGain[i][k]+this.imuOffset[i][k]+(this.randomize?IMU.noise[k]*this.rng.normal():0)),this.felt[i].map((x,k)=>clip(x/IMU.scale[k],-1,1))}
  global(i,obs,inDim){const ps=this.poses(),vs=this.velocities(),g=[];for(const j of [i,1-i]){const p=ps[j],v=vs[j];g.push(p[0]/R,p[1]/R,Math.cos(p[2]),Math.sin(p[2]),v[0]/MAX,v[1]/MAX,v[2]/6)}return g.map(x=>clip(x,-5,5)).concat(obs[i].slice(0,inDim))}
  hasContact(){
   if(this.d.ncon===0)return false;const cs=this.d.contact,gb=this.model.geom_bodyid;let hit=false;
@@ -100,21 +106,25 @@ export class Arena{
   if(this.done)throw Error('Reset terminal arena first');
   this.setMass();
   const old=this.poses(),me=this.learner;
-  if(this.stage){actions=actions.slice();actions[1-me]=this.ram?this.ram.act(old[1-me],old[me],this.touched):[0,0]}
+  if(this.stage){actions=actions.slice();if(this.ram)actions[1-me]=this.ram.act(old[1-me],old[me],this.touched);else if(this.stage!=='fight')actions[1-me]=[0,0]}/* the fight is against a network */
   const delayed=actions.map((a,i)=>this.latency[i]?this.prev[i]:a);this.prev=actions.map(a=>a.map(x=>clip(x,-1,1)));
-  const applied=this.applied=delayed.map((a,i)=>shield(a,floor(old[i],this.brown)));let exits=[false,false],contact=false;
+  const applied=this.applied=delayed.map((a,i)=>shield(a,floor(old[i],this.brown)));let exits=[false,false],contact=false,steps=0;const gained=[[0,0],[0,0]];
   for(let k=0;k<20;k++){
    const p=this.poses(),v=this.velocities(),f=this.d.xfrc_applied;
    for(let i=0;i<2;i++){const c=Math.cos(p[i][2]),s=Math.sin(p[i][2]),fwd=v[i][0]*c+v[i][1]*s,side=-v[i][0]*s+v[i][1]*c,wz=v[i][2],tr=this.traction[i]*this.ratio[i],l=clip(MOTOR_GAIN*(MAX*applied[i][0]*this.gain[i][0]-(fwd-HALF*wz)),-1.1*tr,1.1*tr),r=clip(MOTOR_GAIN*(MAX*applied[i][1]*this.gain[i][1]-(fwd+HALF*wz)),-1.1*tr,1.1*tr),sideways=clip(-4*side,-1.6*tr,1.6*tr),n=this.ids[i]*6;f[n]=(l+r)*c-sideways*s;f[n+1]=(l+r)*s+sideways*c;f[n+2]=f[n+3]=f[n+4]=0;f[n+5]=HALF*(r-l)}
-   this.m.mj_step(this.model,this.d);contact=contact||this.hasContact();exits=this.poses().map(p=>radius(p)>=R);if(this.alone)exits[1-me]=false;if(exits.some(Boolean))break
+   this.m.mj_step(this.model,this.d);steps++;
+   this.velocities().forEach((u,i)=>{const c=Math.cos(p[i][2]),s=Math.sin(p[i][2]),dx=u[0]-v[i][0],dy=u[1]-v[i][1];gained[i][0]+=dx*c+dy*s;gained[i][1]+=dy*c-dx*s});
+   contact=contact||this.hasContact();exits=this.poses().map(p=>radius(p)>=R);if(this.alone)exits[1-me]=false;if(exits.some(Boolean))break
   }
-  this.m.mj_forward(this.model,this.d);const p=this.poses();this.t++;const out=exits.some(Boolean),timeout=!this.stage&&!out&&this.t>=HORIZON;
+  this.m.mj_forward(this.model,this.d);const p=this.poses();this.t++;this.motion=gained.map((g,i)=>[...g,p[i][2]-old[i][2]].map(x=>x/(steps*this.model.opt.timestep)));const out=exits.some(Boolean),timeout=!this.stage&&!out&&this.t>=HORIZON;
   // A drill that runs out is cut short, not lost: the trainer bootstraps its value.
   const truncated=!!this.stage&&!out&&this.t>=this.limit;this.done=out||timeout||truncated;this.touched=contact;
   let winner=exits[0]!==exits[1]?(exits[0]?1:0):null;
   // Only the lighter robot wins on time. Equal weights draw.
   if(timeout&&this.weight[0])winner=this.weight[0]<0?0:1;
   // Alone, the learner passes by staying on the ring and looking all the way round.
+  // In the fight a lighter robot also passes by lasting: time is on its side.
+  if(truncated&&this.stage==='fight'&&this.weight[me]<0)winner=me;
   if(truncated&&this.alone&&Math.abs(p[me][2]-this.startYaw)>=TAU)winner=me;
   const terms=[0,1].map(i=>rewardTerms(old,p,applied,contact,w,i,this.weight[i],this.alone));
   if(this.alone&&!out)terms[me].search=this.searchReward(old[me],p[me]);

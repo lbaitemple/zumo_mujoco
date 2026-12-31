@@ -13,6 +13,7 @@ GEOMETRY=json.loads(Path(__file__).with_name("sensor_geometry.json").read_text()
 SENSOR_VERSION=GEOMETRY["version"]
 OBS_ORDER=GEOMETRY["observation_order"]
 OBS_DIM=len(OBS_ORDER)
+IMU=GEOMETRY["imu"]
 LEVELS=GEOMETRY["brightness_levels"]
 RANGE=GEOMETRY["range_m"]
 NEAR=GEOMETRY["near_field_m"]

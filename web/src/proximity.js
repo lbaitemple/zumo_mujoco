@@ -1,6 +1,6 @@
 // Same approximate planar bistatic model as proximity.py.
 import geometry from './sensor_geometry.json' with {type:'json'};
-export const SENSOR_VERSION=geometry.version, OBS_ORDER=geometry.observation_order, OBS_DIM=OBS_ORDER.length;
+export const SENSOR_VERSION=geometry.version, OBS_ORDER=geometry.observation_order, OBS_DIM=OBS_ORDER.length, IMU=geometry.imu;
 export const EMITTERS=geometry.emitters, RECEIVERS=geometry.receivers;
 const RAD=Math.PI/180, clamp=x=>Math.max(0,Math.min(1,x)), levels=geometry.brightness_levels;
 const devices=[...EMITTERS,...RECEIVERS].map(d=>({...d,ux:Math.cos(d.angle_deg*RAD),uy:Math.sin(d.angle_deg*RAD),limit:Math.cos((d.half_angle_deg??geometry.receiver_half_angle_deg)*RAD)}));

@@ -1,23 +1,29 @@
-// Pololu Zumo 32U4 OLED. Includes a trained 11 -> 16 -> 16 -> 2 actor.
-// Test with o, s and t over USB. See robot_config.h for motor enable.
+// Pololu Zumo 32U4 OLED. Includes a trained 14 -> 12 -> 12 -> 2 actor.
+// Test with o, s and t over USB; r and l print IMU readings. See robot_config.h for motor enable.
 // USB always locks the drive. On battery, press A (heavier), B (lighter)
 // or C (equal weight) to choose how your robot compares and start the match.
+// Hold the button for 2 s for a hit test: the same, but the motors stay off.
 #include <Arduino.h>
-#include <Wire.h>
 #include <EEPROM.h>
 #include <Zumo32U4.h>
 #include "robot_config.h"
 #include "controller_math.h"
 #include "zumo_actor.h"
 #include "feedback.h"
+#include "imu.h"
+#include "hits.h"
 
 Feedback panel;
+Imu imu;
+HitLog hitLog;
 
 // Input order: floor L,C,R, then six IR counts / 6: left, front and right
 // receiver, each read with the left LEDs and then with the right LEDs. Then
-// match time left (1 to 0) and weight (+1 heavier, 0 equal, -1 lighter).
-static_assert(zumo_rl::INPUTS==11,
-              "Unsupported actor: this sketch needs the 11-input lab.");
+// match time left (1 to 0) and weight (+1 heavier, 0 equal, -1 lighter). Last
+// the IMU, averaged since the previous decision: forward and left acceleration
+// and turn rate, all 0 at rest.
+static_assert(zumo_rl::INPUTS==14,
+              "Unsupported actor: this sketch needs the 14-input lab.");
 // Both the browser and Python exporters expose these names.
 constexpr unsigned long ACTOR_BYTES=sizeof(zumo_rl::W0)+sizeof(zumo_rl::b0)+
     sizeof(zumo_rl::W1)+sizeof(zumo_rl::b1)+sizeof(zumo_rl::W2)+sizeof(zumo_rl::b2);
@@ -40,8 +46,9 @@ LineCalibration cal;
 bool calibrated=true, capturedBlack=true, capturedWhite=true;
 unsigned int rawFloor[3];
 float floorObs[3]={0,0,0}, previous[2]={0,0};
-uint8_t irCounts[6]={0,0,0,0,0,0};
+uint8_t irCounts[6]={0,0,0,0,0,0}, irSeen=0;  // irSeen: bit 0 = first IR input
 float irObs[6]={0,0,0,0,0,0};
+float imuObs[3]={0,0,0};
 
 enum Mode : uint8_t { IDLE, ARMING, RUNNING, BACKOFF };
 Mode mode=IDLE;
@@ -51,10 +58,11 @@ enum KeyPhase : uint8_t { NEED_UP, NEED_DOWN, NEED_RELEASE };
 KeyPhase phase=NEED_UP;
 uint8_t lastKeys=0, chosen=0;  // bit 0 = A, bit 1 = B, bit 2 = C
 int8_t weight=0;               // +1 heavier, 0 equal, -1 lighter
-uint32_t changedKeys=0;
+uint32_t changedKeys=0, pressed=0;
 constexpr uint16_t DEBOUNCE_MS=30;
 const __FlashStringHelper *lastStop=nullptr;
 uint16_t peakL=0,peakR=0;
+int16_t lastSum=0;  // of the two motor commands, to notice speeding up
 uint32_t armStart=0, runStart=0, lastFloor=0, lastPolicy=0, backoffStart=0;
 unsigned long maxInferenceUs=0;
 uint16_t policySteps=0;
@@ -65,13 +73,14 @@ uint8_t keys(){
   return (buttonA.isPressed()?1:0)|(buttonB.isPressed()?2:0)|(buttonC.isPressed()?4:0);
 }
 const __FlashStringHelper *weightName(){
-  return weight>0?F("HEAVIER"):weight<0?F("LIGHTER"):F("EQUAL");
+  return hitLog.still?F("HIT TEST"):weight>0?F("HEAVIER"):weight<0?F("LIGHTER"):F("EQUAL");
 }
 // Shared by the match, the s preview and the t test. Exact lab order.
 void fillObs(float *obs,float timeLeft){
   for(uint8_t i=0;i<3;i++)obs[i]=floorObs[i];
   for(uint8_t i=0;i<6;i++)obs[3+i]=irObs[i];
   obs[9]=timeLeft; obs[10]=weight;
+  for(uint8_t i=0;i<3;i++)obs[11+i]=imuObs[i];
 }
 
 bool validCal(const LineCalibration &c) {
@@ -106,10 +115,11 @@ void readIR() {
   irCounts[4]=proximity.countsRightWithLeftLeds();
   irCounts[5]=proximity.countsRightWithRightLeds();
   uint8_t levels=proximity.getNumBrightnessLevels();
-  for(uint8_t i=0;i<6;i++){
+  for(uint8_t i=6;i--;){
     const uint8_t rx=i/2;  // receiver: 0 left, 1 front, 2 right
     uint8_t near=IR_NEAR[rx] ? IR_NEAR[rx] : levels;
     irObs[i]=controller::scale01(irCounts[i],IR_CLEAR[rx],near);
+    irSeen=irSeen<<1|(irCounts[i]>IR_CLEAR[rx]);
   }
 }
 bool irConfigOK() {
@@ -133,7 +143,10 @@ void motorAction(float l,float r) {
   const int16_t left=controller::pwm(l,MAX_PWM,MOTOR_SIGN_L);
   const int16_t right=controller::pwm(r,MAX_PWM,MOTOR_SIGN_R);
   if(stopRequested())return;
-  motors.setSpeeds(left,right);
+  const int16_t sum=left*MOTOR_SIGN_L+right*MOTOR_SIGN_R;
+  if(sum-lastSum>MAX_PWM/2)hitLog.ownPush();
+  lastSum=sum;
+  if(!hitLog.still)motors.setSpeeds(left,right);
   if(abs(left)>peakL)peakL=abs(left);
   if(abs(right)>peakR)peakR=abs(right);
   if(mode==RUNNING)policySteps++;
@@ -142,7 +155,9 @@ void startRun(){
   readFloor();
   if(stopRequested())return;
   if(!configReady() || atEdge()){stopRobot(F("floor"));return;}
-  previous[0]=previous[1]=0; blindTicks=0;
+  previous[0]=previous[1]=0; blindTicks=0; lastSum=0;
+  imu.zero();
+  hitLog.clear();
   panel.running(weightName());
   runStart=lastPolicy=millis(); mode=RUNNING; ledYellow(true);
 }
@@ -157,13 +172,21 @@ void edgeEvent() {
   mode=BACKOFF;backoffStart=millis();
   motorAction(-BACKOFF_COMMAND,-BACKOFF_COMMAND);
 }
+// One IMU reading for the next decision and for the hit recorder. A decision
+// takes about 30 ms, so this is also called inside it: hits can be shorter.
+void feel(){
+  imu.sample();
+  if(imu.ok)hitLog.add(imu.last,(millis()-runStart)/100,previous,irSeen);
+}
 void policyTick() {
   // Observation vector has exact browser ordering.
-  float obs[11],out[2]={0};
+  float obs[14],out[2]={0};
   const uint32_t beginUs=micros();
   readFloor();
   if(atEdge()){edgeEvent();return;}
   readIR();
+  feel();
+  imu.read(imuObs);
   // After IR_CLEAR. First three readings point left, last three point right.
   const float seenL=irObs[0]+irObs[1]+irObs[2], seenR=irObs[3]+irObs[4]+irObs[5];
   const bool seen=seenL>0||seenR>0;
@@ -174,6 +197,7 @@ void policyTick() {
   zumo_actor(obs,out);
   unsigned long elapsed=micros()-inferenceStart;
   if(elapsed>maxInferenceUs)maxInferenceUs=elapsed;
+  feel();
   // Refresh safety inputs after inference before any new motor command.
   readFloor();
   if(stopRequested())return;
@@ -187,6 +211,7 @@ void policyTick() {
     if(++blindTicks>=SCAN_TICKS+DRIVE_TICKS)blindTicks=0;
   }
   // Previous command is the normalized actor action, not PWM or measured speed.
+  if(hitLog.still)out[0]=out[1]=0;
   previous[0]=controller::clamp(out[0],-1,1);
   previous[1]=controller::clamp(out[1],-1,1);
   motorAction(previous[0],previous[1]);
@@ -274,8 +299,20 @@ void printStatus(){
     Serial.println(irObs[2*i]>0||irObs[2*i+1]>0?F("  OBJECT"):F("  clear"));
   }
 
+  float m[3];
+  imu.clear();
+  for(uint8_t i=0;i<10;i++){imu.sample();delay(10);}
+  imu.average(m);
+  Serial.print(F("IMU"));
+  if(!imu.ok)Serial.println(F(": NOT ANSWERING, its inputs stay 0"));
+  else{
+    Serial.print(F(" (level and still: near 0)  X="));Serial.print((int)(300*m[0]));
+    Serial.print(F(" Y="));Serial.print((int)(300*m[1]));
+    Serial.print(F(" cm/s2  turn="));Serial.print((int)(573*m[2]));Serial.println(F(" deg/s"));
+  }
+
   if(calibrated && irConfigOK()){
-    float obs[11],out[2];
+    float obs[14],out[2];
     fillObs(obs,1);
     zumo_actor(obs,out);
     const int16_t l=controller::pwm(out[0],MAX_PWM,1),r=controller::pwm(out[1],MAX_PWM,1);
@@ -295,7 +332,7 @@ void printStatus(){
 }
 void benchmark(){
   stopRobot(nullptr);panel.hush();
-  float obs[11]={0},out[2];
+  float obs[14]={0},out[2];
   uint32_t total=0,longest=0,worstTick=0;bool ok=true;
   for(uint8_t i=0;i<20;i++){
     obs[0]=(float)i/20.0f;
@@ -318,8 +355,19 @@ void benchmark(){
   Serial.print(F("Slowest full step (us): "));Serial.println(worstTick);
   Serial.println(F("Must be under 100000 us"));
 }
+// Live IMU readings with the motors off, until any key is sent.
+void live(){
+  HitLog::heading();
+  HitLog::Reading r;
+  const uint32_t begin=millis();
+  while(!Serial.available() && usbPowerPresent()){
+    imu.sample();
+    HitLog::pack(r,imu.last);HitLog::line(millis()-begin,r);
+    delay(9);
+  }
+}
 void help(){
-  Serial.println(F("s status | t self-test | o screen+beep test | x stop\nCalibrate: b on black, w on white, v save"));
+  Serial.println(F("s status | t self-test | r recorded hits | l live IMU | o screen+beep test | x stop\nCalibrate: b on black, w on white, v save"));
   Serial.println(F("Unplug. Start: A heavier B lighter C equal. Any button stops."));
 }
 void idleSerial(){
@@ -330,6 +378,8 @@ void idleSerial(){
       case 'v':saveCalibration();if(calibrated)printStatus();break;
       case 's':printStatus();break;
       case 't':benchmark();break;
+      case 'r':hitLog.print();break;
+      case 'l':live();break;
       case 'o':
         panel.notice(F("ZUMO PPO"),F("CUE TEST"),1600,180);
         Serial.println(F("Cue test. Motors off."));
@@ -343,6 +393,7 @@ void idleMessage();
 void setup() {
   motors.setSpeeds(0,0);
   lineSensors.initThreeSensors();proximity.initThreeSensors();
+  imu.begin();
   proximity.read(); // initialize brightness table before config checks
   EEPROM.get(0,cal);calibrated=validCal(cal);
   Serial.begin(115200); // do not wait for USB
@@ -389,12 +440,13 @@ void idleTick(){
   if(phase==NEED_UP && !k)phase=NEED_DOWN;
   else if(phase==NEED_DOWN && k){
     // Exactly one button chooses the weight. Two at once starts over.
-    chosen=k; phase=(k==1||k==2||k==4)?NEED_RELEASE:NEED_UP;
+    chosen=k; pressed=millis(); phase=(k==1||k==2||k==4)?NEED_RELEASE:NEED_UP;
   }
   else if(phase==NEED_RELEASE && k && k!=chosen)phase=NEED_UP;
   else if(phase==NEED_RELEASE && !k){
     if(stopRequested())return;
     weight=chosen==1?1:chosen==2?-1:0;
+    hitLog.still=(uint32_t)(millis()-pressed)>1500;
     policySteps=0; maxInferenceUs=0; peakL=peakR=0;
     mode=ARMING;armStart=millis();ledYellow(true);
     panel.countdown(ARM_DELAY_MS,weightName());
@@ -408,6 +460,9 @@ void loop() {
     ledYellow(((now-armStart)/125)%2==0);
     if((uint32_t)(now-lastFloor)>=FLOOR_POLL_MS){
       readFloor();if(atEdge()){stopRobot(F("edge"));return;}
+      // The robot stands still in the last second: take that as zero.
+      if((uint32_t)(now-armStart)<ARM_DELAY_MS-1000)imu.clear();
+      imu.sample();
     }
     if((uint32_t)(now-armStart)>=ARM_DELAY_MS)startRun();
     else panel.countdown(ARM_DELAY_MS-(now-armStart),weightName());
@@ -418,12 +473,13 @@ void loop() {
     if((uint32_t)(now-backoffStart)>=BACKOFF_MS){
       motors.setSpeeds(0,0);readFloor();
       if(atEdge()){stopRobot(F("edge"));return;}
-      lastPolicy=millis();mode=RUNNING;
+      lastPolicy=millis();mode=RUNNING;imu.forget();
     }
     return;
   }
   if((uint32_t)(now-lastFloor)>=FLOOR_POLL_MS){
     readFloor();if(atEdge()){edgeEvent();return;}
+    feel();
   }
   const uint32_t elapsed=millis()-lastPolicy;
   if(elapsed>=CONTROL_MS){

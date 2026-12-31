@@ -29,7 +29,7 @@ def main():
     frames=[];outcome="stopped";actual=None
     def tick():
         nonlocal obs,outcome,actual
-        commands=np.zeros((2,2));commands[side]=actor.act(obs[side]);commands[1-side]=0. if stage else opponent_action(mode,obs[1-side],rng,other)
+        commands=np.zeros((2,2));commands[side]=actor.act(obs[side]);commands[1-side]=(other or actor).act(obs[1-side]) if stage=="fight" else 0. if stage else opponent_action(mode,obs[1-side],rng,other)
         obs,_,done,info=env.step(commands)
         frames.append({"p":env.poses().tolist(),"motor":info["applied"].tolist(),"obs":obs.tolist(),"contact":bool(info["contact"])})
         if done:

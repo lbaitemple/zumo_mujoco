@@ -51,7 +51,7 @@ to run locally.
 
 Browser observation: three floor sensors, six receiver/emitter-group IR counts,
 match time left and weight category. The bundled untrained actor
-is 11 → 16 → 16 → 2 with tanh hidden layers and two continuous motor actions
+is 14 → 12 → 12 → 2 with tanh hidden layers and two continuous motor actions
 in [-1,1]. The critic observes 25 inputs including privileged robot pose
 and velocities. Older 6/9/10/13-input files are incompatible. See [sensor geometry](IR13_SENSOR_MODEL.md). Browser
 NPZ support is for the Zumo format W0,b0,W1,b1,W2,b2,logstd, float32, row-major.

@@ -12,7 +12,7 @@ def cpp_float(v):
 
 def export(path,out):
     actor=Actor.load(path);p=actor.net.p;ni,h1,h2,no=actor.net.dims
-    rows=["// Generated deterministic PPO actor. 11 inputs: floor L/C/R, six RX/TX IR counts and time left in [0,1]; weight +1/0/-1.",
+    rows=["// Generated deterministic PPO actor. 14 inputs: floor L/C/R, six RX/TX IR counts and time left in [0,1]; weight +1/0/-1; IMU in [-1,1].",
           "// Observation order: "+", ".join(OBS_ORDER),
           "// Continuous motor outputs [-1,1]. Calibrate sensors, safety shield and timing separately.",
           "#pragma once","#include <stdint.h>","#include <math.h>",
@@ -38,6 +38,7 @@ def export(path,out):
     rng=np.random.default_rng(123);x=rng.uniform(0,1,(8,ni)).astype(np.float32)
     x[:,3:9]=rng.integers(0,7,(8,6))/6
     x[:,10]=rng.integers(-1,2,8)
+    x[:,11:]=rng.uniform(-1,1,(8,3))
     (out.parent/"actor_test_vectors.json").write_text(json.dumps({"dims":actor.net.dims,"sensor_version":SENSOR_VERSION,"observation_order":OBS_ORDER,"inputs":x.tolist(),"outputs":actor.act(x).tolist()},indent=2))
     print("Exported",out,"parameters",sum(v.size for v in p.values()),"bytes",sum(v.nbytes for v in p.values()))
 

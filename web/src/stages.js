@@ -2,6 +2,8 @@
 import config from './curriculum_stages.json';
 export const CONFIG=config,STAGES=config.stages,STAGE_KEYS=STAGES.map(s=>s.key);
 export const isStage=mode=>STAGE_KEYS.includes(mode);
+// In the last stage the other robot is a rival: a frozen copy of the network that passed the stages before it.
+export const RIVAL_STAGE=STAGES.findIndex(s=>s.rival);
 const byKey=Object.fromEntries(STAGES.map(s=>[s.key,s])),clip=(x,l,h)=>Math.max(l,Math.min(h,x));
 const START_RADIUS=.18,OPPONENT_RADIUS=.38,AWAY=[3,3,0];
 export const stageSeconds=key=>byKey[key].seconds,passRate=key=>byKey[key].pass_rate??config.pass_rate;
@@ -39,23 +41,26 @@ export class StageCurriculum{
  constructor(saved={},settings=courseSettings()){
   const i=Number(saved.index),list=a=>Array.isArray(a)?a.map(Boolean).slice(-config.window):[];
   this.index=Number.isInteger(i)?clip(i,0,STAGE_KEYS.length):0;this.recent=list(saved.recent);this.passed=Array.isArray(saved.passed)?saved.passed.slice(0,this.index):[];
-  this.main=Object.fromEntries([...STAGE_KEYS,'match'].map(k=>[k,list(saved.main?.[k])]));this.settings=settings
+  this.main=Object.fromEntries([...STAGE_KEYS,'match'].map(k=>[k,list(saved.main?.[k])]));this.settings=settings;
+  // Running mean of steps per try.
+  this.length=Object.fromEntries([...STAGE_KEYS,'match'].map(k=>[k,saved.length?.[k]>0?saved.length[k]:100]))
  }
  get finished(){return this.index>=STAGE_KEYS.length}
  get rate(){return share(this.recent)}
+ // Shares are shares of training time. Counting tries instead, long fights would crowd out the rest.
  pick(rng){
-  const any=n=>STAGE_KEYS[Math.floor(rng.next()*n)];
-  if(this.finished)return rng.next()<this.settings.matchShare?'match':any(STAGE_KEYS.length);
-  return this.index&&rng.next()<config.review?any(this.index):STAGE_KEYS[this.index]
+  const {matchShare}=this.settings,n=STAGE_KEYS.length,shares=this.finished?[['match',matchShare],...STAGE_KEYS.map(k=>[k,(1-matchShare)/n])]:[[STAGE_KEYS[this.index],1-(this.index?config.review:0)],...STAGE_KEYS.slice(0,this.index).map(k=>[k,config.review/this.index])];
+  const p=shares.map(([k,v])=>v/this.length[k]);let x=rng.next()*p.reduce((a,b)=>a+b,0),i=0;while(i<p.length-1&&(x-=p[i])>=0)i++;return shares[i][0]
  }
  // True when this result completes the current stage.
- record(key,passed){
+ record(key,passed,steps){
+  this.length[key]+=.05*(steps-this.length[key]);
   if(this.finished){this.main[key]=add(this.main[key],passed);return false}
   if(key!==STAGE_KEYS[this.index])return false;
   this.recent=add(this.recent,passed);
   if(this.recent.length<config.window||this.rate<this.settings.passRates[key]-1e-9)return false;
   this.passed[this.index]=this.rate;this.index++;this.recent=[];return true
  }
- state(){return {index:this.index,recent:this.recent,passed:this.passed,main:this.main}}
+ state(){return {index:this.index,recent:this.recent,passed:this.passed,main:this.main,length:this.length}}
  summary(){return {index:this.index,rate:this.rate,tries:this.recent.length,passed:this.passed,main:Object.fromEntries(Object.entries(this.main).map(([k,a])=>[k,{rate:share(a),tries:a.length}]))}}
 }

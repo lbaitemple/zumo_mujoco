@@ -1,4 +1,7 @@
-"""Five-stage curriculum: alone, opponent in front, left, right, then bumped.
+"""Six-stage curriculum: alone, opponent in front, left, right, bumped, then a real fight.
+
+The simulator moves the other robot, except in the last stage: there it is a rival, a frozen
+copy of the network that had just passed the first five.
 
 Settings live in curriculum_stages.json (web/src holds the browser copy). Bearings
 are measured from the learner's nose, positive to its left; side 0 means either.
@@ -10,6 +13,7 @@ import numpy as np
 CONFIG=json.loads(Path(__file__).with_name("curriculum_stages.json").read_text())
 STAGES={s["key"]:s for s in CONFIG["stages"]}
 STAGE_KEYS=tuple(STAGES)
+RIVAL_STAGE=STAGE_KEYS.index("fight")
 AWAY=(3.,3.)          # where the other robot is parked when the learner is alone
 START_RADIUS=.18      # learner starts within this distance of the centre
 OPPONENT_RADIUS=.38   # and the opponent within this, both clear of the border
@@ -56,24 +60,29 @@ class StageCurriculum:
     After the last stage comes main training: every try is a random stage, or, for
     match_share of the tries, a full match ("match").
     """
-    def __init__(self,index=0,recent=(),pass_rates=None,match_share=None):
+    def __init__(self,index=0,recent=(),length=None,pass_rates=None,match_share=None):
         self.index=int(index);self.recent=[bool(x) for x in recent]
         self.pass_rates=list(pass_rates or PASS_RATES)
         self.match_share=CONFIG["match_share"] if match_share is None else match_share
+        self.length=dict.fromkeys((*STAGE_KEYS,"match"),100.)   # running mean of steps per try
+        self.length.update(length or {})
     @property
     def finished(self):return self.index>=len(STAGE_KEYS)
     @property
     def rate(self):return float(np.mean(self.recent)) if self.recent else 0.
     def pick(self,rng):
-        if self.finished:
-            return "match" if rng.random()<self.match_share else STAGE_KEYS[int(rng.integers(len(STAGE_KEYS)))]
-        if self.index and rng.random()<CONFIG["review"]:return STAGE_KEYS[int(rng.integers(self.index))]
-        return STAGE_KEYS[self.index]
-    def record(self,stage,passed):
+        # Shares are shares of training time. Counting tries instead, long fights would crowd out the rest.
+        if self.finished:shares={"match":self.match_share,**dict.fromkeys(STAGE_KEYS,(1-self.match_share)/len(STAGE_KEYS))}
+        elif self.index:shares={STAGE_KEYS[self.index]:1-CONFIG["review"],**dict.fromkeys(STAGE_KEYS[:self.index],CONFIG["review"]/self.index)}
+        else:return STAGE_KEYS[0]
+        p=np.array([v/self.length[k] for k,v in shares.items()])
+        return str(rng.choice(list(shares),p=p/p.sum()))
+    def record(self,stage,passed,steps):
         """True when this result completes the current stage."""
+        self.length[stage]+=.05*(steps-self.length[stage])
         if self.finished or stage!=STAGE_KEYS[self.index]:return False
         self.recent=(self.recent+[bool(passed)])[-CONFIG["window"]:]
         if len(self.recent)<CONFIG["window"] or self.rate<self.pass_rates[self.index]-1e-9:return False
         self.index+=1;self.recent=[]
         return True
-    def state(self):return {"index":self.index,"recent":list(self.recent)}
+    def state(self):return {"index":self.index,"recent":list(self.recent),"length":dict(self.length)}

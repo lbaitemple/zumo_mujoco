@@ -31,25 +31,28 @@ await globalThis.onmessage({data:{type:'download',kind:'best',config:{...config,
 assert.equal(all.filter(x=>x.type==='download').at(-1).name,'best.npz');
 await globalThis.onmessage({data:{type:'test',config:{...config,seed:1000000000}}});
 assert(all.filter(x=>x.type==='error').at(-1).text.includes('overlap'));
-// Curriculum: five stages in order, no 500-match rounds until all are passed, progress saved in the checkpoint.
+// Curriculum: six stages in order, no 500-match rounds until all are passed, progress saved in the checkpoint.
 all=[];await globalThis.onmessage({data:{type:'restart'}});
 await globalThis.onmessage({data:{type:'train',config:{...config,opponent:'stages',budget:4096,rollout:64,validationEvery:100}}});
 assert.equal(all.filter(x=>x.type==='error').length,0,JSON.stringify(all.filter(x=>x.type==='error')));
-const passed=all.filter(x=>x.type==='notice'&&/^Stage \d passed/.test(x.text)).map(x=>Number(x.text[6]));assert.deepEqual(passed,[1,2,3,4,5]);
-const finished=all.findIndex(x=>x.type==='notice'&&x.text.includes('All five stages passed')),checked=all.findIndex(x=>x.type==='validationEnd');assert(checked>finished);
-{const {byStage,trials}=all[checked].result,drills=Object.values(byStage).reduce((a,s)=>a+s.trials,0);assert.equal(trials,500);assert(drills>200&&drills<300)}{const c=all.filter(x=>x.type==='stats').at(-1).course;assert.equal(c.index,5);assert(c.main.match.tries>0&&c.main.bump.tries>0)}
+const passed=all.filter(x=>x.type==='notice'&&/^Stage \d passed/.test(x.text)).map(x=>Number(x.text[6]));assert.deepEqual(passed,[1,2,3,4,5,6]);
+const finished=all.findIndex(x=>x.type==='notice'&&x.text.includes('All six stages passed')),checked=all.findIndex(x=>x.type==='validationEnd');assert(checked>finished);
+{const {byStage,trials}=all[checked].result,drills=Object.values(byStage).reduce((a,s)=>a+s.trials,0);assert.equal(trials,500);assert(drills>200&&drills<300)}{const c=all.filter(x=>x.type==='stats').at(-1).course;assert.equal(c.index,6);assert(c.main.match.tries>0&&c.main.bump.tries>0)}
 // Marks can be lowered while training runs: at 50% wins nothing passes until the new marks arrive.
 await globalThis.onmessage({data:{type:'restart'}});all=[];globalThis.mockHalfLost=true;let lowered=-1;const relay=globalThis.postMessage;
-globalThis.postMessage=m=>{relay(m);if(lowered<0&&m.type==='stats'&&m.course.tries===100){lowered=all.length;globalThis.onmessage({data:{type:'course',passRates:Object.fromEntries(['none','front','left','right','bump'].map(k=>[k,.4])),matchShare:0}})}};
+globalThis.postMessage=m=>{relay(m);if(lowered<0&&m.type==='stats'&&m.course.tries===100){lowered=all.length;globalThis.onmessage({data:{type:'course',passRates:Object.fromEntries(['none','front','left','right','bump','fight'].map(k=>[k,.4])),matchShare:0}})}};
 await globalThis.onmessage({data:{type:'train',config:{...config,opponent:'stages',budget:4096,rollout:64,validationEvery:100}}});
 globalThis.postMessage=relay;globalThis.mockHalfLost=false;
 const firstPass=all.findIndex(x=>x.type==='notice'&&x.text.startsWith('Stage 1 passed'));assert(lowered>0&&firstPass>=lowered,'passed before the marks were lowered');
-{const c=all.filter(x=>x.type==='stats').at(-1).course;assert.equal(c.index,5);assert.equal(c.main.match.tries,0)}
+{const c=all.filter(x=>x.type==='stats').at(-1).course;assert.equal(c.index,6);assert.equal(c.main.match.tries,0)}
 await globalThis.onmessage({data:{type:'train',config:{...config,opponent:'stages',passRates:{none:7}}}});assert(all.at(-1).type!=='stats'||all.some(x=>x.type==='error'&&x.text.includes('Pass mark')));
 
 await globalThis.onmessage({data:{type:'download',kind:'json',config:{...config,opponent:'stages'}}});
-const saved=all.filter(x=>x.type==='download').at(-1).data;assert.equal(JSON.parse(saved).course.index,5);
+const saved=all.filter(x=>x.type==='download').at(-1).data;assert.equal(JSON.parse(saved).course.index,6);
+// The stage 6 opponent is the network as it was after stage 5: saved, and no longer the one in training.
+{const {actor,rival}=JSON.parse(saved);assert(rival&&JSON.stringify(rival)!==JSON.stringify(actor))}
+assert(all.some(x=>x.type==='notice'&&x.text.includes('against a copy of this network')));
 await globalThis.onmessage({data:{type:'restart'}});assert.equal(all.filter(x=>x.type==='stats').at(-1).course.index,0);
-await globalThis.onmessage({data:{type:'load',name:'x.json',data:new TextEncoder().encode(saved)}});assert.equal(all.filter(x=>x.type==='stats').at(-1).course.index,5);
+await globalThis.onmessage({data:{type:'load',name:'x.json',data:new TextEncoder().encode(saved)}});assert.equal(all.filter(x=>x.type==='stats').at(-1).course.index,6);
 await fs.unlink(out);
-console.log('Worker integration passed (mock match outcomes, real PPO): 500 each, failure reset, auto training beyond budget, same actor three passes, correct export and seed protection; five curriculum stages in order.');
+console.log('Worker integration passed (mock match outcomes, real PPO): 500 each, failure reset, auto training beyond budget, same actor three passes, correct export and seed protection; six curriculum stages in order.');

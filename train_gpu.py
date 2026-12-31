@@ -8,10 +8,10 @@ from sim_pool import SimPool
 from evaluate_parallel import evaluate_parallel
 from curriculum import STAGES,DEFAULT_STAGES,stage_at,pick,easy_reset
 from reward_config import DEFAULT_REWARD,resolve_reward
-from stages import CONFIG as STAGE_CONFIG,PASS_RATES,STAGE_KEYS,StageCurriculum
+from stages import CONFIG as STAGE_CONFIG,PASS_RATES,RIVAL_STAGE,STAGE_KEYS,StageCurriculum
 
 ROOT=Path(__file__).resolve().parent
-DEFAULTS=dict(obs=11,hidden=16,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
+DEFAULTS=dict(obs=14,hidden=12,seed=42,envs=32,workers=8,rollout=256,minibatch=512,
               epochs=6,lr=1e-4,critic_lr=3e-4,entropy=.005,phase="target",
               stage_steps=list(DEFAULT_STAGES),target_opponent="random",target_mix=.85,
               target_win_rate=.90,validation_trials=100,validation_seed=90000,
@@ -30,17 +30,17 @@ def main():
     group.add_argument("--resume",type=Path,help="restore complete PPO training checkpoint (.pt); same config")
     for key in ("hidden","seed","envs","workers","rollout","minibatch","epochs","validation_trials","validation_seed","validation_every","checkpoint_every"):
         p.add_argument("--"+key.replace("_","-"),type=int)
-    p.add_argument("--obs",type=int,choices=(11,))
+    p.add_argument("--obs",type=int,choices=(14,))
     for key in ("lr","critic_lr","entropy","target_mix","target_win_rate"):
         p.add_argument("--"+key.replace("_","-"),type=float)
     p.add_argument("--phase",choices=("auto","target",*STAGES,"stages",*STAGE_KEYS),
-                   help="stages: five-stage curriculum (none, front, left, right, bump); or name one of them")
+                   help="stages: six-stage curriculum (none, front, left, right, bump, fight); or name one of them")
     p.add_argument("--stage-steps",type=int,nargs=4,metavar=("APPROACH","PURSUIT","PUSH","COMPETITION"))
     p.add_argument("--target-opponent",choices=("idle","random","forward","rule","stages",*STAGE_KEYS),
                    help="validation opponent; drills are the default with --phase stages")
     p.add_argument("--pass-rate",type=float,nargs="+",metavar="RATE",
-                   help="share of the last tries that passes a stage: one number for all five stages, or five")
-    p.add_argument("--match-share",type=float,help="share of full matches in main training after stage 5; the rest are random stages")
+                   help="share of the last tries that passes a stage: one number for all six stages, or six")
+    p.add_argument("--match-share",type=float,help="share of training time spent on full matches in main training after stage 6; the rest are random stages")
     p.add_argument("--reward",choices=("v1","v2"))
     p.add_argument("--reward-weights",help="JSON numeric V2 reward overrides; changing reward requires --init")
     p.add_argument("--no-randomization",action="store_true",default=None)
@@ -52,7 +52,7 @@ def main():
         # Only tensors and primitive metadata are needed; do not unpickle arbitrary objects.
         ck=torch.load(a.resume,map_location="cpu",weights_only=True)
         if ck.get("format")!="zumo-v2-1":p.error("not a V2 training checkpoint; use --init for NPZ actors")
-        if ck.get("sensor_version")!=SENSOR_VERSION:p.error("incompatible sensor geometry; train a new 11-input actor")
+        if ck.get("sensor_version")!=SENSOR_VERSION:p.error("incompatible sensor geometry; train a new 14-input actor")
         if ck.get("match_seconds")!=MATCH_SECONDS or ck.get("control_dt")!=DT:p.error("checkpoint was trained for a different match duration; initialize from its .npz actor using --init and evaluate again")
     drills=a.phase in ("stages",*STAGE_KEYS)
     if drills and a.target_opponent is None and not ck:a.target_opponent=a.phase
@@ -72,7 +72,7 @@ def main():
     drills=a.phase in ("stages",*STAGE_KEYS)
     if drills and a.reward=="v1":p.error("curriculum stages require reward v2")
     if not drills and a.target_opponent in ("stages",*STAGE_KEYS):p.error("drill targets need --phase stages or a single stage")
-    if len(a.pass_rate)!=len(STAGE_KEYS) or min(a.pass_rate)<=0 or max(a.pass_rate)>1:p.error("--pass-rate needs one number or five, above 0 and up to 1")
+    if len(a.pass_rate)!=len(STAGE_KEYS) or min(a.pass_rate)<=0 or max(a.pass_rate)>1:p.error("--pass-rate needs one number or six, above 0 and up to 1")
     if not 0<=a.match_share<=1:p.error("--match-share must be between 0 and 1")
     if a.reward=="v1" and a.reward_weights!=DEFAULT_REWARD:p.error("custom reward weights require reward v2")
     counts=[a.steps,a.hidden,a.envs,a.workers,a.rollout,a.minibatch,a.epochs,a.validation_trials,a.validation_every,a.checkpoint_every,*a.stage_steps]
@@ -99,6 +99,7 @@ def main():
     ag=GPU_PPO(source,device,a.seed,a.lr,a.critic_lr,a.entropy)
     total=update=0;best_rate=-1.;best_actor=None;best_row=None
     pool=[source.clone()];course=StageCurriculum(pass_rates=a.pass_rate,match_share=a.match_share)
+    rival=source.clone() if a.phase=="fight" else None   # stage 6 opponent: frozen when stage 5 is passed
     if ck:
         ag.actor.load_state_dict(ck["actor"])
         ag.critic.load_state_dict(ck["critic"])
@@ -113,6 +114,8 @@ def main():
         best_actor=unpack(ck["best_actor"]) if ck["best_actor"] is not None else None
         pool=[unpack(x) for x in ck["pool"]]
         course=StageCurriculum(**ck.get("stage_curriculum",{}),pass_rates=a.pass_rate,match_share=a.match_share)
+        if ck.get("rival"):rival=unpack(ck["rival"])
+        elif course.index>=RIVAL_STAGE:rival=source.clone()   # checkpoint from the five-stage version
     start_total=total;end=total+a.steps;start=time.monotonic()
     if not (out/"initial.npz").exists():source.save(out/"initial.npz")
     if best_actor is not None:
@@ -155,12 +158,12 @@ def main():
                cuda_rng=torch.cuda.get_rng_state() if device=="cuda" else None,
                mps_rng=torch.mps.get_rng_state() if device=="mps" else None,
                best_rate=best_rate,best_row=best_row,best_actor=pack(best_actor) if best_actor is not None else None,
-               stage_curriculum=course.state())
+               stage_curriculum=course.state(),rival=pack(rival) if rival else None)
         tmp=path.with_name(path.name+".tmp");torch.save(d,tmp);tmp.replace(path)
     def validate():
         nonlocal best_rate,best_actor,best_row
         current=ag.actor.numpy_actor()
-        row,_=evaluate_parallel(current,a.target_opponent,a.validation_trials,a.validation_seed,min(a.envs,16),a.workers,randomize=not a.no_randomization,reward_version=a.reward,reward_weights=a.reward_weights)
+        row,_=evaluate_parallel(current,a.target_opponent,a.validation_trials,a.validation_seed,min(a.envs,16),a.workers,rival,randomize=not a.no_randomization,reward_version=a.reward,reward_weights=a.reward_weights)
         logged={"update":update,"steps":total,**row}
         vw.writerow(logged);vf.flush()
         print(f"VALIDATION {a.target_opponent}: {row['wins']}/{row['trials']} ({row['win_rate']:.1%}), draws {row['draws']}, contact {row['contact_rate']:.1%}",flush=True)
@@ -185,7 +188,7 @@ def main():
         """Next match for one arena: its opponent, or the drill the simulator runs."""
         if drills:
             mode=course.pick(rng) if a.phase=="stages" else a.phase
-            return (str(rng.choice(("random","forward","idle","rule"))) if mode=="match" else mode),None
+            return (str(rng.choice(("random","forward","idle","rule"))) if mode=="match" else mode),rival
         return pick(stage,rng,pool,a.target_opponent,a.target_mix)
     def easy_start(stage):return not drills and easy_reset(stage)
     def layout(matches,sides):return [(m[0] if m[0] in STAGE_KEYS else None,int(s)) for m,s in zip(matches,sides)]
@@ -207,7 +210,7 @@ def main():
                 stage=current_stage(total)
                 sides=np.arange(a.envs)%2;indices=np.arange(a.envs)
                 opponents=[draw(stage) for _ in sides];following=[draw(stage) for _ in sides]
-                returns=np.zeros(a.envs)
+                returns=np.zeros(a.envs);age=np.zeros(a.envs,int)
                 obs,gall=sims.reset(easy=easy_start(stage),drills=layout(opponents,sides))
                 while total<end:
                     stage=current_stage(total)
@@ -225,10 +228,11 @@ def main():
                         commands=np.zeros((a.envs,2,2));commands[indices,sides]=motor
                         for i in indices:
                             op=1-sides[i];mode,actor=opponents[i]
-                            if mode not in STAGE_KEYS:commands[i,op]=opponent_action(mode,obs[i,op],rng,actor)
+                            if mode=="fight":commands[i,op]=actor.act(obs[i,op])
+                            elif mode not in STAGE_KEYS:commands[i,op]=opponent_action(mode,obs[i,op],rng,actor)
                         upcoming=current_stage(total+t*a.envs)
                         obs,gall,reward,done,winner,_=sims.step(commands,easy=easy_start(upcoming),auto_reset=True,drills=layout(following,1-sides))
-                        R[t]=reward[indices,sides];D[t]=done;returns+=R[t]
+                        R[t]=reward[indices,sides];D[t]=done;returns+=R[t];age+=1
                         cut=np.flatnonzero(sims.truncated)
                         if len(cut):R[t,cut]+=.99*ag.value(sims.final[cut,sides[cut]])
                         for i in np.flatnonzero(done):
@@ -236,9 +240,10 @@ def main():
                             elif winner[i]==sides[i]:wins+=1
                             else:losses+=1
                             finished.append(float(returns[i]));returns[i]=0
-                            if a.phase=="stages" and course.record(opponents[i][0],winner[i]==sides[i]):
+                            if a.phase=="stages" and course.record(opponents[i][0] if opponents[i][0] in STAGE_KEYS else "match",winner[i]==sides[i],age[i]):
+                                if course.index==RIVAL_STAGE:rival=ag.actor.numpy_actor();rival.save(out/"rival.npz")
                                 print(f"STAGE PASSED at {total+t*a.envs} steps: {opponents[i][0]}; next {current_stage(total)}",flush=True)
-                            sides[i]=1-sides[i]
+                            sides[i]=1-sides[i];age[i]=0
                             opponents[i],following[i]=following[i],draw(upcoming)
                     adv,ret=gae(R,D,V,ag.value(gall[indices,sides]))
                     batch=(X.reshape(-1,a.obs),G.reshape(-1,14+a.obs),Z.reshape(-1,2),LP.ravel(),adv.ravel(),ret.ravel())

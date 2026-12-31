@@ -3,7 +3,7 @@ from pathlib import Path
 import math
 import numpy as np
 import mujoco
-from proximity import proximity, OBS_DIM, SENSOR_VERSION
+from proximity import proximity, OBS_DIM, SENSOR_VERSION, IMU
 from ring import RADIUS, EDGE, LINES, floor_brightness
 from reward_config import resolve_reward
 from stages import CONFIG as STAGE_CONFIG,STAGES,Ram,place
@@ -48,6 +48,7 @@ class Sumo:
         self.prev_actions=np.zeros((2,2))
         self.last_applied=np.zeros((2,2))
         self.t=self.clock=0; self.ended=False; self.stage=None
+        self.motion=np.zeros((2,3));self.felt=np.zeros((2,3))
         self.reset()
 
     def reset(self,easy=False,weight=None,stage=None,learner=0):
@@ -63,11 +64,16 @@ class Sumo:
         self.data.qpos[self.qidx[:,2]]=yaw
         self.prev_actions[:]=0.; self.last_applied[:]=0.
         self.t=self.clock=0; self.ended=False; self.stage=None
+        self.felt=np.zeros((2,3))
+        self.motion=np.zeros((2,3))   # forward and left acceleration (m/s2), turn rate (rad/s)
         self.gains=self.rng.uniform(.85,1.15,(2,2)) if self.randomize else np.ones((2,2))
         self.traction=self.rng.uniform(.8,1.2,2) if self.randomize else np.ones(2)
         self.latency=(self.rng.random(2)<.12).astype(int) if self.randomize else np.zeros(2,dtype=int)
         # How bright brown looks to an IR floor sensor varies with paint and light.
         self.brown=self.rng.uniform(*LINES["brightness_range"]) if self.randomize else float(np.mean(LINES["brightness_range"]))
+        # What is left of the IMU's offset after the robot zeroes it, and its scale error.
+        self.imu_offset=self.rng.normal(0,IMU["offset"],(2,3)) if self.randomize else np.zeros((2,3))
+        self.imu_gain=self.rng.normal(1,IMU["gain_error"],(2,3)) if self.randomize else np.ones((2,3))
         category=int(self.rng.integers(-1,2)) if self.randomize else 0
         difference=self.rng.uniform(*WEIGHT_DIFFERENCE) if self.randomize else float(np.mean(WEIGHT_DIFFERENCE))
         if weight is not None:category=int(weight)
@@ -109,8 +115,16 @@ class Sumo:
             # Floor analog noise; IR counts use six discrete brightness levels.
             obs[:,:3]=np.clip(obs[:,:3]+self.rng.normal(0.,.015,(2,3)),0,1)
         # The robot knows these two without a sensor: its clock and the button pressed.
-        obs=np.column_stack((obs,np.full(2,1-(self.clock+self.t)/HORIZON),self.weight))
+        obs=np.column_stack((obs,np.full(2,1-(self.clock+self.t)/HORIZON),self.weight,self.imu()))
         return obs.astype(np.float32)
+
+    def imu(self):
+        """Average acceleration and turn rate over the last control step, as the robot reads them.
+        A push fades out over a few steps instead of vanishing after one: the actor has no memory."""
+        motion=self.motion*self.imu_gain+self.imu_offset
+        if self.randomize:motion=motion+self.rng.normal(0,IMU["noise"],(2,3))
+        self.felt=IMU["memory"]*self.felt+motion
+        return np.clip(self.felt/IMU["scale"],-1,1)
 
     def global_observation(self,i,obs):
         p=self.poses(); v=self.data.qvel[self.vidx]
@@ -158,9 +172,10 @@ class Sumo:
         if actions.shape!=(2,2) or not np.all(np.isfinite(actions)):raise ValueError("expected finite action (2,2)")
         old=self.poses()
         if self.stage is not None:
-            # In a drill the simulator drives the other robot.
+            # In a drill the simulator drives the other robot, except in the fight against a network.
             i=self.learner;actions=actions.copy()
-            actions[1-i]=self.ram.act(old[1-i],old[i],self.touched) if self.ram else 0.
+            if self.ram:actions[1-i]=self.ram.act(old[1-i],old[i],self.touched)
+            elif self.stage!="fight":actions[1-i]=0.
         raw=self.raw_floor(old)
         # Optional one-control-tick delay; shield evaluates current true local
         # floor signal after the delay in this sim, before actuator application.
@@ -169,15 +184,20 @@ class Sumo:
         applied=np.array([self.shield(delayed[i],raw[i]) for i in range(2)])
         self.last_applied=applied.copy()
         contact=False; winner=None; exits=np.zeros(2,dtype=bool)
+        gained=np.zeros((2,2));time=self.data.time
         for _ in range(self.nstep):
             self.apply_forces(applied)
+            speed=self.data.qvel[self.vidx[:,:2]].copy();yaw=self.data.qpos[self.qidx[:,2]].copy()
             mujoco.mj_step(self.model,self.data)
+            dx,dy=(self.data.qvel[self.vidx[:,:2]]-speed).T
+            gained+=np.column_stack((dx*np.cos(yaw)+dy*np.sin(yaw),dy*np.cos(yaw)-dx*np.sin(yaw)))
             contact=contact or self.contact()
             exits=np.linalg.norm(self.poses()[:,:2],axis=1)>=RADIUS
             if self.stage is not None and self.alone:exits[1-self.learner]=False
             if np.any(exits):break
         mujoco.mj_forward(self.model,self.data)
         new=self.poses(); self.t+=1
+        self.motion=np.column_stack((gained,new[:,2]-old[:,2]))/(self.data.time-time)
         timeout=bool(self.stage is None and not np.any(exits) and self.t>=HORIZON)
         # A drill that runs out is cut short, not lost: trainers bootstrap its value.
         truncated=bool(self.stage is not None and not np.any(exits) and self.t>=self.limit)
@@ -185,6 +205,8 @@ class Sumo:
         # Only the lighter robot wins on time. Equal weights draw.
         if timeout and self.weight[0]:winner=0 if self.weight[0]<0 else 1
         # Alone, the learner passes by staying on the ring and looking all the way round.
+        # In the fight a lighter robot also passes by lasting: time is on its side.
+        if truncated and self.stage=="fight" and self.weight[self.learner]<0:winner=self.learner
         if truncated and self.alone and abs(new[self.learner,2]-self.start_yaw)>=2*np.pi:winner=self.learner
         if np.any(exits):
             if exits[0]!=exits[1]: winner=1 if exits[0] else 0

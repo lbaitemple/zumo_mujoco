@@ -9,7 +9,7 @@ training and is not promised for a short lab.
 - State observed by actor: three floor sensors, six IR brightness counts (3 receivers × 2 LED groups),
   match time left, weight category (+1 heavier, 0 equal, -1 lighter).
 - Action: two continuous normalized motor commands in [-1, 1].
-- Actor: 11–16–16–2. Critic: centralized 25–64–64–1. The critic helps PPO
+- Actor: 14–12–12–2. Critic: centralized 28–64–64–1. The critic helps PPO
   estimate future returns; it is not deployed to the robot.
 - Reward: +20 win, -20 loss, -5 draw; on time the lighter robot wins and equal weights draw (timeout includes final shaped step),
   signed approach/heading/pushing progress, boundary and idle penalties.
@@ -17,7 +17,7 @@ training and is not promised for a short lab.
 - Physics: control step 0.1 s; MuJoCo physics step 0.005 s. CPU simulation;
   optional GPU acceleration for actor/critic computations.
 - Curriculum (`--phase stages`): alone → opponent in front → left → right → bumped from
-  the side or behind. `--phase auto` is the older schedule: approach → pursuit → push →
+  the side or behind → a frozen copy of itself that fights back. `--phase auto` is the older schedule: approach → pursuit → push →
   competition → historical self-play.
   This changes opponent mix and starting conditions, not five independent actors.
 - Domain randomization: varied traction, motor gains, sensor noise and delay.

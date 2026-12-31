@@ -5,6 +5,7 @@ from pathlib import Path
 from proximity import OBS_DIM
 
 LOG2PI=math.log(2*math.pi)
+NO_IMU_INPUTS=11
 
 class MLP:
     def __init__(self,dims,rng,actor=False):
@@ -39,10 +40,10 @@ def logprob(mu,logstd,z):
     return (-.5*(((z-mu)*np.exp(-logstd))**2+2*logstd+LOG2PI)).sum(axis=-1)
 
 class Actor:
-    def __init__(self,rng=None,dims=(OBS_DIM,16,16,2)):
+    def __init__(self,rng=None,dims=(OBS_DIM,12,12,2)):
         rng=np.random.default_rng() if rng is None else rng
         if len(dims)!=4 or dims[0]!=OBS_DIM or dims[-1]!=2 or min(dims)<1:
-            raise ValueError(f"actor requires {OBS_DIM} inputs (3 floor + 6 IR + time left + weight); 6/9/10/13-input policies are incompatible")
+            raise ValueError(f"actor requires {OBS_DIM} inputs (3 floor + 6 IR + time left + weight + 3 IMU); 6/9/10/13-input policies are incompatible")
         self.net=MLP(dims,rng,actor=True)
         self.logstd=np.full(2,-.60,np.float32)
     def sample(self,x,rng):
@@ -61,6 +62,9 @@ class Actor:
         tmp.replace(path)
     @classmethod
     def from_params(cls,params):
+        params=dict(params)
+        # Older policies without the IMU: same first 11 inputs, so give the new ones zero weight.
+        if params["W0"].shape[0]==NO_IMU_INPUTS:params["W0"]=np.pad(params["W0"],((0,OBS_DIM-NO_IMU_INPUTS),(0,0)))
         dims=tuple(params[k].shape[0] for k in ("W0","W1","W2"))+(2,)
         a=cls(np.random.default_rng(0),dims)
         for k,v in a.params().items():
