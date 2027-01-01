@@ -21,6 +21,7 @@ MAX_SPEED=.30
 # shove, as on a real Zumo. A weaker motor would hide any weight advantage.
 MOTOR_GAIN=8.
 # Robot frame x forward, y left.
+PUSH_STEPS=5       # a robot that leaves within 0.5 s of contact was pushed out
 FLOOR=np.array([[.050,.035],[.053,0.],[.050,-.035]])
 
 class Sumo:
@@ -64,6 +65,7 @@ class Sumo:
         self.data.qpos[self.qidx[:,2]]=yaw
         self.prev_actions[:]=0.; self.last_applied[:]=0.
         self.t=self.clock=0; self.ended=False; self.stage=None
+        self.apart=PUSH_STEPS         # control steps since the robots last touched
         self.felt=np.zeros((2,3))
         self.motion=np.zeros((2,3))   # forward and left acceleration (m/s2), turn rate (rad/s)
         self.gains=self.rng.uniform(.85,1.15,(2,2)) if self.randomize else np.ones((2,2))
@@ -202,6 +204,9 @@ class Sumo:
         # A drill that runs out is cut short, not lost: trainers bootstrap its value.
         truncated=bool(self.stage is not None and not np.any(exits) and self.t>=self.limit)
         self.ended=bool(np.any(exits) or timeout or truncated); self.touched=contact
+        self.apart=0 if contact else self.apart+1
+        # Out soon after contact means pushed out; otherwise the robot left by itself.
+        left=bool(np.any(exits)); pushed=left and self.apart<PUSH_STEPS
         # Only the lighter robot wins on time. Equal weights draw.
         if timeout and self.weight[0]:winner=0 if self.weight[0]<0 else 1
         # Alone, the learner passes by staying on the ring and looking all the way round.
@@ -227,7 +232,7 @@ class Sumo:
             else:
                 rewards=self.shaping(old,new,applied,contact)
                 if timeout:rewards+=np.array([-3. if winner is None else 15. if winner==i else -15. for i in range(2)])
-        return self.observations(),rewards.astype(np.float32),self.ended,{"winner":winner,"contact":contact,"draw":self.ended and winner is None,"timeout":timeout,"truncated":truncated,"weight":self.weight.copy(),"applied":applied.copy()}
+        return self.observations(),rewards.astype(np.float32),self.ended,{"winner":winner,"contact":contact,"draw":self.ended and winner is None,"timeout":timeout,"truncated":truncated,"left_ring":left,"pushed_out":pushed,"weight":self.weight.copy(),"applied":applied.copy()}
 
     def search_reward(self,old,new):
         """Alone on the ring: drive forward and keep turning the same way to look around."""

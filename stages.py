@@ -9,6 +9,7 @@ are measured from the learner's nose, positive to its left; side 0 means either.
 import json
 from pathlib import Path
 import numpy as np
+from ring import EDGE
 
 CONFIG=json.loads(Path(__file__).with_name("curriculum_stages.json").read_text())
 STAGES={s["key"]:s for s in CONFIG["stages"]}
@@ -36,10 +37,14 @@ def place(stage,rng):
     return np.array([*me,yaw]),np.array([*other,facing])
 
 class Ram:
-    """Drives at the learner, pushes for a moment and backs off; stops after a few hits."""
+    """Drives at the learner, pushes for a moment and backs off; stops after a few hits.
+    With its tail at the edge it stops, so it can only leave the ring by being pushed."""
     def __init__(self,rng):
         self.speed=rng.uniform(*CONFIG["ram"]["speed"]);self.pushing=self.backing=0;self.hits=CONFIG["ram"]["hits"]
     def act(self,pose,target,contact):
+        # Standing still also keeps the edge reflex (see white: reverse) from driving it out.
+        tail_out=pose[0]*np.cos(pose[2])+pose[1]*np.sin(pose[2])<0
+        if tail_out and np.hypot(pose[0],pose[1])>=EDGE:return np.zeros(2)
         if self.backing>0:
             self.backing-=1
             return np.array([-.5,-.5])

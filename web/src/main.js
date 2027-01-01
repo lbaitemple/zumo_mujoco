@@ -1,5 +1,5 @@
 import {EMITTERS, RECEIVERS} from './proximity.js';
-import {drawMarkings} from './ring.js';
+import {drawMarkings,RADIUS} from './ring.js';
 import profiles from './rewards.json';
 import {CONTROL_DT,MATCH_SECONDS,clock} from './match.js';
 import {setupRewardChart,traceMessage,clearRewardTraces,TERM_LABELS} from './reward-chart.js';
@@ -108,7 +108,14 @@ function drawArena(){ctx.clearRect(0,0,W,H);ctx.fillStyle='#0d151c';ctx.fillRect
 }
 const motorLabels=['Left','Right'],sensorLabels=['Floor L','Floor C','Floor R','L RX · L TX','L RX · R TX','F RX · L TX','F RX · R TX','R RX · L TX','R RX · R TX','Time left','Weight','Accel fwd','Accel left','Turn left'],termNames=TERM_LABELS;
 function bars(id,names,values,signed=false){const root=$(id);root.replaceChildren();names.forEach((n,i)=>{const v=Number(values[i]||0),row=document.createElement('div');row.className='barrow';const lab=document.createElement('span');lab.textContent=n;const b=document.createElement('div');b.className='bar';const f=document.createElement('div');f.className='fill';if(signed===true||(Number.isInteger(signed)&&i>=signed)){f.className='motfill';f.style.left=(v<0?50+v*50:50)+'%';f.style.width=Math.min(50,Math.abs(v)*50)+'%'}else f.style.width=Math.max(0,Math.min(100,v*100))+'%';b.append(f);const t=document.createElement('span');t.textContent=v.toFixed(2);row.append(lab,b,t);root.append(row)})}
-function drawDetail(m){set('timer',clock(m.t*CONTROL_DT)+' / '+clock((m.limit??MATCH_SECONDS/CONTROL_DT)*CONTROL_DT));set('return',m.total.toFixed(2));set('reward',m.reward.toFixed(2));set('matchStatus',m.done?m.stage?{win:'STAGE PASSED',loss:'FAILED · left the ring',draw:'NOT PASSED · time ran out'}[m.result]:m.result.toUpperCase()+(m.timeout?' ON TIME':''):m.contact?'Contact made':'In arena');bars('motors',motorLabels,m.applied[m.side],true);bars('sensors',sensorLabels,m.obs,10);$('terms').replaceChildren();for(const [key,name] of Object.entries(termNames)){const v=Number(m.terms[key]||0);const row=document.createElement('div');row.className='term';const a=document.createElement('span');a.textContent=name;const b=document.createElement('span');b.className=v>0?'positive':v<0?'negative':'';b.textContent=(v>0?'+':'')+fmt(v);row.append(a,b);$('terms').append(row)}}
+// One line above the arena: what is happening, and how the try ended.
+function status(m){
+ if(!m.done)return !m.contact?'In arena':m.terms.push>0?'Pushing the opponent outward':'Contact made';
+ const how=m.leftRing?m.result==='win'?m.pushedOut?' · OPPONENT PUSHED OUT':' · opponent left by itself':m.result==='loss'?m.pushedOut?' · was pushed out':' · left the ring':' · both left the ring':'';
+ if(!m.stage)return m.result.toUpperCase()+(m.timeout?' ON TIME':how);
+ return m.result==='win'?'STAGE PASSED'+(how||(m.stage==='fight'?' · lasted the full time':'')):'NOT PASSED'+(how||' · time ran out')
+}
+function drawDetail(m){set('timer',clock(m.t*CONTROL_DT)+' / '+clock((m.limit??MATCH_SECONDS/CONTROL_DT)*CONTROL_DT));set('return',m.total.toFixed(2));set('reward',m.reward.toFixed(2));set('matchStatus',status(m));set('toEdge',m.stage==='none'?'—':m.leftRing&&m.result==='win'?'OUT':Math.max(0,100*(RADIUS-Math.hypot(...m.p[1-m.side].slice(0,2)))).toFixed(1)+' cm');bars('motors',motorLabels,m.applied[m.side],true);bars('sensors',sensorLabels,m.obs,10);$('terms').replaceChildren();for(const [key,name] of Object.entries(termNames)){const v=Number(m.terms[key]||0);const row=document.createElement('div');row.className='term';const a=document.createElement('span');a.textContent=name;const b=document.createElement('span');b.className=v>0?'positive':v<0?'negative':'';b.textContent=(v>0?'+':'')+fmt(v);row.append(a,b);$('terms').append(row)}}
 function drawChart(){renderWinDashboard(stats,config(),validationProgress,lastTestSummary,testProgress);set('validation',$('dashLatest').textContent);set('best',$('dashBest').textContent);const qualified=stats.bestKey===validationKey(config())&&stats.qualification?.length===REQUIRED_ROUNDS;$('saveBest').textContent=qualified?'↓ champion.npz':'↓ best.npz'}
 const q=s=>"'"+String(s).replaceAll("'","'\"'\"'")+"'",cmd=(base,args)=>base+' \\\n  '+args.join(' \\\n  ');
 function nativeCommands(){

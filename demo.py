@@ -31,6 +31,7 @@ def main():
             w=info["winner"]
             if stage:outcome="Drill ran out of time" if w is None else "Drill passed" if w==0 else "Drill failed"
             else:outcome="Draw" if w is None else "Zumo "+"AB"[w]+" wins"
+            if w is not None and info["left_ring"]:outcome+=": Zumo "+"BA"[w]+(" was pushed out" if info["pushed_out"] else " left the ring by itself")
         return done
     if a.headless:
         while not tick():pass

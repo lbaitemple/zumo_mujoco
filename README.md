@@ -1,3 +1,5 @@
+> **Dashboard v12 (push-outs):** the page now says whether the opponent was pushed out or left by itself, and shows its distance to the edge. The stage 5 opponent no longer backs out of the ring on its own. See [Six-stage curriculum](#six-stage-curriculum).
+
 > **Dashboard v11 (smaller network):** the default network is now 14 → 12 → 12 → 2. It plays like the 16-wide one and leaves room on the robot for a recorder of real hits. See [Recording real hits](#recording-real-hits). 16-wide policies still load in the lab, but no longer fit on the robot next to the recorder.
 
 > **Dashboard v10 (IMU):** the network now also gets the Zumo's IMU: forward acceleration, sideways acceleration and turn rate. Older 11-input `.npz` policies still load; their three IMU weights start at zero. See [What the IMU adds](#what-the-imu-adds).
@@ -276,6 +278,8 @@ The other robot is the obstacle. Each try ("drill") puts it in a known place aro
 
 The learner moves on when its last 100 tries in the current stage reach the stage's pass mark. The marks start at 85%; at 75% in stage 5, where even a well-trained policy reaches only about 82%; and at 50% in stage 6, because a network meets its equal there and an undecided fight does not count as a pass. **You can set each mark yourself**, also while training runs. 30% of the training time repeats earlier stages, so the learner does not forget them. It is a share of time, not of tries: fights last much longer than drills and would otherwise crowd them out.
 
+**How do I know the opponent was pushed out?** A robot is out when its center is 0.50 m from the middle of the ring, the outer edge of the white border. A real referee is usually stricter: touching the floor outside already loses. While you watch a try, the page shows *Opponent to the edge* in cm and, above the arena, *Pushing the opponent outward* whenever it moves out. A try that ends within 0.5 s of contact says *OPPONENT PUSHED OUT*, otherwise *opponent left by itself*. In stages 2–4 the opponent's motors are off, and in stage 5 it stops when its tail reaches the edge, so every pass there is a real push. In Python, `env.step(...)` returns the same in `info["left_ring"]` and `info["pushed_out"]`.
+
 The stage 6 opponent is frozen when stage 5 is passed and does not change after that. *Browser checkpoint (.json)* keeps it; the Python trainer writes it to `rival.npz`. **Watch** and the independent test before that moment play the current network against itself.
 
 After stage 6 comes **main training**: every try is one of the six stages picked at random, or a full match against a random opponent. *Full matches* sets that share of the time (50% to start; 0% means random stages only), and the six stages share the rest equally. The 500-match check during main training uses the same mix, and each card shows how its stage is doing now.
@@ -299,7 +303,7 @@ python demo.py --checkpoint runs/stages/latest.npz --opponent bump
 
 ### Does it help?
 
-Measured for the first five stages. Six runs from the untrained seed, about 1.35 million steps each: three with the stages first and three with full matches only. Averages over the three seeds, 100 tries per cell and seed (lowest to highest seed in brackets):
+Measured for the first five stages, before the stage 5 opponent was stopped from backing out by itself (about 1 in 20 passes). Six runs from the untrained seed, about 1.35 million steps each: three with the stages first and three with full matches only. Averages over the three seeds, 100 tries per cell and seed (lowest to highest seed in brackets):
 
 | Test | Stages first | Matches only |
 |---|---|---|
@@ -317,7 +321,7 @@ The IR sensors look forward and to the sides, so a hit from behind is felt only 
 
 The IMU is in the simulator, the browser lab, the exporter and the robot program. **`policies/trained.npz` does not use it yet:** its IMU weights are zero, because no version that used the IMU did better. More training can change those weights.
 
-These tests were made with 16-wide networks. `policies/imu_experiment.npz` does use the IMU, mostly the turn rate. It was taught to go along with a turn while pushing, then trained for 1,200,000 more steps. 200 tries per cell, same unseen seed:
+These tests were made with 16-wide networks. `policies/imu_experiment.npz` does use the IMU, mostly the turn rate. It was taught to go along with a turn while pushing, then trained for 1,200,000 more steps. 200 tries per cell, same unseen seed, with the earlier stage 5 opponent:
 
 | Test | Without the IMU (now `trained.npz`, then 16 wide) | `imu_experiment.npz` | The same, IMU switched off |
 |---|---|---|---|

@@ -1,5 +1,6 @@
 // Browser copy of stages.py. Settings: curriculum_stages.json.
 import config from './curriculum_stages.json';
+import {EDGE} from './ring.js';
 export const CONFIG=config,STAGES=config.stages,STAGE_KEYS=STAGES.map(s=>s.key);
 export const isStage=mode=>STAGE_KEYS.includes(mode);
 // In the last stage the other robot is a rival: a frozen copy of the network that passed the stages before it.
@@ -18,9 +19,13 @@ export function place(key,rng){
  }
 }
 // Drives at the learner, pushes for a moment and backs off; stops after a few hits.
+// With its tail at the edge it stops, so it can only leave the ring by being pushed.
 export class Ram{
  constructor(rng){this.speed=rng.uniform(...config.ram.speed);this.pushing=this.backing=0;this.hits=config.ram.hits}
  act(pose,target,contact){
+  // Standing still also keeps the edge reflex (see white: reverse) from driving it out.
+  const tailOut=pose[0]*Math.cos(pose[2])+pose[1]*Math.sin(pose[2])<0;
+  if(tailOut&&Math.hypot(pose[0],pose[1])>=EDGE)return [0,0];
   if(this.backing>0){this.backing--;return [-.5,-.5]}
   if(this.hits===0)return [0,0];
   if(contact&&++this.pushing>=config.ram.push_steps){this.pushing=0;this.hits--;this.backing=config.ram.back_steps}

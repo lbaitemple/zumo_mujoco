@@ -8,6 +8,7 @@ import {HORIZON,WEIGHT_DIFFERENCE} from "./match.js";
 import {CONTROL_DT} from "./match.js";
 import {CONFIG as STAGE,Ram,isStage,place,stageSeconds} from "./stages.js";
 export {CONTROL_DT,MATCH_SECONDS,HORIZON} from "./match.js";
+const PUSH_STEPS=5; // a robot that leaves within 0.5 s of contact was pushed out
 export const clip=(x,l,h)=>Math.max(l,Math.min(h,x));
 export class RNG{
   constructor(seed){this.state=(Number(seed)>>>0)||12345}
@@ -60,7 +61,7 @@ export class Arena{
   this.m.mj_resetData(this.model,this.d);const q=this.d.qpos,direction=this.rng.uniform(-Math.PI,Math.PI),vx=Math.cos(direction),vy=Math.sin(direction);
   const pos=[this.rng.uniform(.14,.22),-this.rng.uniform(.14,.22)],spread=easy?0.18:Math.PI;
   for(let i=0;i<2;i++){q[this.q[i][0]]=vx*pos[i]-this.base[i][0];q[this.q[i][1]]=vy*pos[i]-this.base[i][1];q[this.q[i][2]]=direction+(i===0?Math.PI:0)+this.rng.uniform(-spread,spread)}
-  this.prev=[[0,0],[0,0]];this.applied=[[0,0],[0,0]];this.t=this.clock=0;this.limit=HORIZON;this.stage=null;this.alone=false;this.done=false;
+  this.prev=[[0,0],[0,0]];this.applied=[[0,0],[0,0]];this.t=this.clock=0;this.apart=PUSH_STEPS;this.limit=HORIZON;this.stage=null;this.alone=false;this.done=false;
   this.gain=[0,1].map(()=>[0,1].map(()=>this.randomize?this.rng.uniform(.85,1.15):1));
   this.traction=[0,1].map(()=>this.randomize?this.rng.uniform(.8,1.2):1);
   this.latency=[0,1].map(()=>this.randomize&&this.rng.next()<.12);
@@ -119,6 +120,8 @@ export class Arena{
   this.m.mj_forward(this.model,this.d);const p=this.poses();this.t++;this.motion=gained.map((g,i)=>[...g,p[i][2]-old[i][2]].map(x=>x/(steps*this.model.opt.timestep)));const out=exits.some(Boolean),timeout=!this.stage&&!out&&this.t>=HORIZON;
   // A drill that runs out is cut short, not lost: the trainer bootstraps its value.
   const truncated=!!this.stage&&!out&&this.t>=this.limit;this.done=out||timeout||truncated;this.touched=contact;
+  // Out soon after contact means pushed out; otherwise the robot left by itself.
+  this.apart=contact?0:this.apart+1;const pushedOut=out&&this.apart<PUSH_STEPS;
   let winner=exits[0]!==exits[1]?(exits[0]?1:0):null;
   // Only the lighter robot wins on time. Equal weights draw.
   if(timeout&&this.weight[0])winner=this.weight[0]<0?0:1;
@@ -131,7 +134,7 @@ export class Arena{
   let rewards=terms.map(t=>{const raw=Object.values(t).reduce((a,b)=>a+b,0),reward=clip(raw,-1,1);t.clip_adjustment=reward-raw;return reward});
   if(out){rewards=[0,1].map(i=>winner===null?-w.draw_penalty:winner===i?w.win_bonus:-w.loss_penalty);for(let i=0;i<2;i++){for(let k in terms[i])terms[i][k]=0;terms[i].terminal=rewards[i]}}
   else if(timeout){for(let i=0;i<2;i++){const end=winner===null?-w.draw_penalty:winner===i?w.win_bonus:-w.loss_penalty;rewards[i]+=end;terms[i].terminal=end}}
-  const obs=this.observe();return {obs,rewards,terms,done:this.done,winner,timeout,truncated,stage:this.stage,limit:this.limit,contact,p,applied,t:this.t}
+  const obs=this.observe();return {obs,rewards,terms,done:this.done,winner,timeout,truncated,leftRing:out,pushedOut,stage:this.stage,limit:this.limit,contact,p,applied,t:this.t}
  }
  dispose(){this.gid.delete();this.normal.delete();this.d.delete()}
 }
